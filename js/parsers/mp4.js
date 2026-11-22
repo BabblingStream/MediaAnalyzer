@@ -32,19 +32,47 @@
     ftyp: 'File Type Box', styp: 'Segment Type Box', moov: 'Movie Box',
     mdat: 'Media Data Box', free: 'Free Space Box', skip: 'Skip Box',
     wide: 'Wide Box', pnot: 'Preview Container', junk: 'Junk Box',
+    uuid: 'User Extension Box', pdin: 'Progressive Download Information Box',
+    prft: 'Producer Reference Time Box', emsg: 'Event Message Box',
+    otyp: 'Original File Type Box', etyp: 'Extended Type Box', tyco: 'Type Combination Box',
+    imda: 'Identified Media Data Box', meco: 'Additional Metadata Container Box',
+    mere: 'Meta Box Relation Box', '!mov': 'Compressed Movie Box',
+    '!mof': 'Compressed Movie Fragment Box', '!six': 'Compressed Segment Index Box',
+    '!ssx': 'Compressed Sub-Segment Index Box',
     mvhd: 'Movie Header Box', trak: 'Track Box', tkhd: 'Track Header Box',
+    ttyp: 'Track Type Box', trgr: 'Track Group Box',
     edts: 'Edit Box', elst: 'Edit List Box', mdia: 'Media Box',
-    mdhd: 'Media Header Box', hdlr: 'Handler Reference Box',
+    mdhd: 'Media Header Box', hdlr: 'Handler Reference Box', elng: 'Extended Language Box',
     minf: 'Media Information Box', dinf: 'Data Information Box',
-    dref: 'Data Reference Box', url: 'Data Entry URL Box', urn: 'Data Entry URN Box',
+    dref: 'Data Reference Box', 'url ': 'Data Entry URL Box', 'urn ': 'Data Entry URN Box',
+    imdt: 'Identified Media Data Entry Box', snim: 'Sequence Number Data Entry Box',
     stbl: 'Sample Table Box', stsd: 'Sample Description Box',
     stts: 'Decoding Time to Sample Box', ctts: 'Composition Time to Sample Box',
     stsc: 'Sample To Chunk Box', stsz: 'Sample Size Box', stz2: 'Compact Sample Size Box',
     stco: 'Chunk Offset Box', co64: 'Chunk Large Offset Box',
     stss: 'Sync Sample Box', stsh: 'Shadow Sync Sample Box',
     sdtp: 'Independent and Disposable Samples Box', sgpd: 'Sample Group Description Box',
-    sbgp: 'Sample to Group Box', subs: 'Sub-Sample Information Box',
-    padb: 'Padding Bits Box', stdp: 'Degradation Priority Box',
+    sbgp: 'Sample to Group Box', csgp: 'Compact Sample to Group Box',
+    cslg: 'Composition to Decode Box', subs: 'Sub-Sample Information Box',
+    padb: 'Padding Bits Box', stdp: 'Degradation Priority Box', stsl: 'Sample Scale Box',
+    sdep: 'Sample Dependency Box',
+    // MPEG-4 systems / ISMA / CENC / QuickTime
+    iods: 'Object Descriptor Box', mp4s: 'MPEG-4 Systems Sample Entry',
+    tenc: 'Track Encryption Box', senc: 'Sample Encryption Box',
+    iKMS: 'ISMA KMS Box', iSFM: 'ISMA Selective Encryption Box', iSLT: 'ISMA Salt Box',
+    'rtp ': 'RTP Hint Sample Entry', srtp: 'SRTP Hint Sample Entry',
+    rrtp: 'Received RTP Hint Sample Entry', rsrp: 'Received SRTP Hint Sample Entry',
+    rtcp: 'RTCP Hint Sample Entry', stcp: 'SRTCP Hint Sample Entry',
+    'fdp ': 'File Delivery Hint Sample Entry',
+    tssy: 'Time Stamp Synchrony Box',
+    ftab: 'Font Table Box', txtC: 'Text Configuration Box', name: 'Name Box',
+    stvi: 'Stereo Video Box', strk: 'Sub-Track Box', stri: 'Sub-Track Information Box',
+    stsg: 'Sub-Track Sample Group Box',
+    tapt: 'Track Aperture Box', clef: 'Clean Aperture Dimensions Box',
+    prof: 'Production Aperture Dimensions Box', enof: 'Encoded Pixels Dimensions Box',
+    resv: 'Restricted Video Sample Entry', cvar: 'Cueing Variant Sample Entry',
+    segr: 'FD Session Group Box', gitn: 'Group ID to Name Box',
+    fpar: 'File Partition Box', fecr: 'FEC Reservoir Box', fire: 'File Reservoir Box',
     avcC: 'AVC Decoder Configuration Record', hvcC: 'HEVC Decoder Configuration Record',
     vvcC: 'VVC Decoder Configuration Record', av1C: 'AV1 Codec Configuration Box',
     vpcC: 'VP Codec Configuration Box', dvcC: 'Dolby Vision Configuration Box',
@@ -52,9 +80,23 @@
     pasp: 'Pixel Aspect Ratio Box', clap: 'Clean Aperture Box',
     colr: 'Colour Information Box', mdcv: 'Mastering Display Colour Volume Box',
     clli: 'Content Light Level Box', smdm: 'SMPTE 2086 Mastering Display Box',
+    auxi: 'Auxiliary Type Information Box', srat: 'Sampling Rate Box',
+    ccst: 'Coding Constraints Box', chnl: 'Channel Layout Box', dmix: 'Downmix Instructions Box',
+    vttC: 'WebVTT Configuration Box', vlab: 'WebVTT Source Label Box', 'uri ': 'URI Box',
     udta: 'User Data Box', meta: 'Metadata Box', ilst: 'Metadata Item List',
+    'xml ': 'XML Container Box', bxml: 'Binary XML Container Box',
+    fiin: 'FD Item Information Box', paen: 'Partition Entry Box',
     vmhd: 'Video Media Header Box', smhd: 'Sound Media Header Box',
-    hmhd: 'Hint Media Header Box', nmhd: 'Null Media Header Box',
+    hmhd: 'Hint Media Header Box', nmhd: 'Null Media Header Box', sthd: 'Subtitle Media Header Box',
+    hinf: 'Hint Statistics Box', hnti: 'Hint Information Box', ludt: 'Loudness Box',
+    kind: 'Track Kind Box', tsel: 'Track Selection Box', strd: 'Sub-Track Definition Box',
+    trpy: 'Total Bytes Box', nump: 'Total Packets Box', npck: 'Total Packets Box',
+    tpyl: 'Total Payload Bytes Box', totl: 'Total Bytes Box', dimm: 'Immediate Mode Bytes Box',
+    dmed: 'Media Bytes Box', drep: 'Repeated Packet Bytes Box', tmin: 'Minimum Transmission Time Box',
+    tmax: 'Maximum Transmission Time Box', pmax: 'Largest Packet Size Box',
+    dmax: 'Longest Packet Duration Box', maxr: 'Maximum Data Rate Box',
+    payt: 'Payload ID Box', tims: 'Timescale Entry Box', tsro: 'Time Offset Box',
+    snro: 'Sequence Number Offset Box', rssr: 'Received SSRC Box', 'sdp ': 'SDP Text Box',
     auth: 'Author Box', gnre: 'Genre Box', dscp: 'Description Box',
     perf: 'Performer Box', albm: 'Album Box',
     keys: 'Metadata Item Keys Box', data: 'Metadata Item Data Box',
@@ -62,8 +104,10 @@
     traf: 'Track Fragment Box', tfhd: 'Track Fragment Header Box',
     tfdt: 'Track Fragment Decode Time Box', trun: 'Track Fragment Run Box',
     mvex: 'Movie Extends Box', mehd: 'Movie Extends Header Box',
-    trex: 'Track Extends Box', sidx: 'Segment Index Box', ssix: 'Sub-Segment Index Box',
-    saiz: 'Sample Auxiliary Information Sizes', saio: 'Sample Auxiliary Information Offsets',
+    trex: 'Track Extends Box', trep: 'Track Extension Properties Box',
+    leva: 'Level Assignment Box', assp: 'Alternative Startup Sequence Properties Box',
+    sidx: 'Segment Index Box', ssix: 'Sub-Segment Index Box',
+    saiz: 'Sample Auxiliary Information Sizes Box', saio: 'Sample Auxiliary Information Offsets Box',
     sinf: 'Protection Scheme Information Box', schm: 'Scheme Type Box',
     schi: 'Scheme Information Box', frma: 'Original Format Box',
     enca: 'Encrypted Audio Sample Entry', encv: 'Encrypted Visual Sample Entry',
@@ -88,7 +132,16 @@
   var CONTAINERS = {
     moov: 1, trak: 1, edts: 1, mdia: 1, minf: 1, dinf: 1, stbl: 1, udta: 1,
     moof: 1, traf: 1, mvex: 1, mfra: 1, sinf: 1, schi: 1, iprp: 1, ipco: 1,
-    iref: 1, grpl: 1, rmra: 1, rmda: 1, ilst: 1, 'strk': 1, 'stri': 1
+    iref: 1, grpl: 1, rmra: 1, rmda: 1, ilst: 1, strk: 1, tapt: 1,
+    tref: 1, trgr: 1, meco: 1, etyp: 1, hinf: 1, hnti: 1, ludt: 1,
+    rinf: 1, paen: 1
+    // `fiin` and `strd` prepend a 16-bit entry_count, so walkBoxes handles
+    // them separately; `stri` is a FullBox leaf despite the "container" name.
+  };
+
+  /** Sample entries whose payload ends with the box chain (hint track). */
+  var HINT_ENTRIES = {
+    'rtp ': 1, srtp: 1, rrtp: 1, rsrp: 1, rtcp: 1, stcp: 1, 'fdp ': 1
   };
 
   /** FullBoxes whose payload is a list of child boxes (a 4-byte header first). */
@@ -97,12 +150,13 @@
   var VISUAL_ENTRIES = {
     avc1: 1, avc2: 1, avc3: 1, avc4: 1, hvc1: 1, hev1: 1, hvc2: 1, hev2: 1,
     vvc1: 1, vvi1: 1, av01: 1, av1x: 1, vp08: 1, vp09: 1, mp4v: 1, s263: 1,
-    encv: 1, mjpg: 1, jpeg: 1, png: 1, 'dvav': 1, 'dva1': 1, 'dvhe': 1, 'dvh1': 1
+    encv: 1, mjpg: 1, jpeg: 1, png: 1, 'dvav': 1, 'dva1': 1, 'dvhe': 1, 'dvh1': 1,
+    resv: 1, j420: 1
   };
   var AUDIO_ENTRIES = {
     mp4a: 1, 'ac-3': 1, 'ec-3': 1, 'ac-4': 1, Opus: 1, fLaC: 1, alac: 1,
     'dtsc': 1, 'dtsh': 1, 'dtsl': 1, 'dtse': 1, enca: 1,
-    samr: 1, sawb: 1, sevc: 1, sqcp: 1, 'twos': 1, 'sowt': 1, 'lpcm': 1
+    samr: 1, sawb: 1, sevc: 1, sqcp: 1, 'twos': 1, 'sowt': 1, 'lpcm': 1, agsm: 1
   };
   var SUBTITLE_ENTRIES = { text: 1, tx3g: 1, wvtt: 1, stpp: 1, 'c608': 1, 'c708': 1 };
   var IMAGE_ENTRIES = { avif: 1, heic: 1, heix: 1, mif1: 1, msf1: 1, grid: 1, iovl: 1 };
@@ -622,6 +676,11 @@
       var boxStart = p;
       var size = br.u32at(p);
       var type = br.fourcc(p + 4);
+      // QuickTime metadata uses a 0xA9 lead byte for ©-prefixed types
+      // (©nam, ©too, ©swr …). Show it as © instead of the "....." fallback.
+      if (br.u8at(p + 4) === 0xa9) {
+        type = '©' + String.fromCharCode(br.u8at(p + 5), br.u8at(p + 6), br.u8at(p + 7));
+      }
       var hdrLen = 8;
       var payloadStart = p + 8;
 
@@ -719,7 +778,18 @@
       }
 
       try {
-        if (type === 'stsd') {
+        if (type === 'fiin' || type === 'strd') {
+          // Both prepend a 16-bit entry_count before the box chain (`fiin` is
+          // also a FullBox), so they cannot use the plain container path.
+          var countPos = payloadStart;
+          if (type === 'fiin') {
+            readFull(br, payloadStart, node);
+            countPos = payloadStart + 4;
+          }
+          var entryTotal = entryCount(br.u16at(countPos), countPos, boxEnd, 6, node, 'entry_count');
+          MA.nodeField(node, 'entry_count', entryTotal, countPos, 2);
+          node.children = walkBoxes(br, countPos + 2, boxEnd, depth + 1, P, [], type);
+        } else if (type === 'stsd') {
           annotateStsd(br, node, payloadStart, boxEnd, P, depth);
         } else if (isContainer) {
           node.children = walkBoxes(br, childStart, boxEnd, depth + 1, P, [], type);
@@ -730,6 +800,10 @@
           }
         } else if (parentType === 'iref') {
           parseIrefChild(br, type, node, payloadStart, boxEnd, P);
+        } else if (parentType === 'tref') {
+          parseTrefChild(br, type, node, payloadStart, boxEnd);
+        } else if (parentType === 'trgr') {
+          parseTrgrChild(br, node, payloadStart, boxEnd);
         } else if (!annotateBox(br, type, node, payloadStart, boxEnd, P, depth)) {
           // Unknown box: only descend when the payload really is a box chain
           // (isBoxChain checks raw fourcc bytes). Leaf boxes such as auth /
@@ -853,7 +927,7 @@
     var data = br.u8;
 
     switch (type) {
-      case 'ftyp': case 'styp': {
+      case 'ftyp': case 'styp': case 'ttyp': case 'otyp': {
         MA.nodeField(node, 'major_brand', "'" + br.fourcc(ps) + "'", ps, 4);
         MA.nodeField(node, 'minor_version', br.u32at(ps + 4), ps + 4, 4);
         var brands = [], q = ps + 8;
@@ -866,12 +940,67 @@
         }
         return true;
       }
+      case 'pdin': parsePdin(br, node, ps, pe); return true;
+      case 'prft': parsePrft(br, node, ps, pe); return true;
+      case 'emsg': parseEmsg(br, node, ps, pe); return true;
+      case 'tyco': {
+        var types = [];
+        for (var tp = ps; tp + 4 <= pe; tp += 4) types.push(br.fourcc(tp));
+        MA.nodeField(node, 'type_combination', types.join(', '), ps, types.length * 4);
+        return true;
+      }
+      case 'imda': {
+        MA.nodeField(node, 'imda_ID', br.u32at(ps), ps, 4);
+        MA.nodeField(node, 'data', (pe - ps - 4) + ' bytes', ps + 4, Math.max(0, pe - ps - 4));
+        return true;
+      }
+      case 'mere': {
+        readFull(br, ps, node);
+        MA.nodeField(node, 'first_metabox_handler_type', "'" + br.fourcc(ps + 4) + "'", ps + 4, 4);
+        MA.nodeField(node, 'second_metabox_handler_type', "'" + br.fourcc(ps + 8) + "'", ps + 8, 4);
+        MA.nodeField(node, 'metabox_relation', data[ps + 12], ps + 12, 1);
+        return true;
+      }
+      case 'uuid': {
+        payloadFields(node, br, Math.min(pe, ps + 16), pe);
+        return true;
+      }
       case 'mvhd': parseMvhd(br, node, ps, pe, P); return true;
       case 'tkhd': parseTkhd(br, node, ps, pe, tk); return true;
       case 'mdhd': parseMdhd(br, node, ps, pe, tk); return true;
       case 'hdlr': parseHdlr(br, node, ps, pe, tk, P); return true;
       case 'elst': parseElst(br, node, ps, pe, tk); return true;
-      case 'vmhd': case 'smhd': case 'hmhd': case 'nmhd': {
+      case 'elng': {
+        readFull(br, ps, node);
+        var language = readCString(data, ps + 4, pe);
+        MA.nodeField(node, 'extended_language', language, ps + 4, pe - ps - 4);
+        if (tk) tk.extendedLanguage = language;
+        return true;
+      }
+      case 'kind': case 'tsel': {
+        readFull(br, ps, node);
+        var firstString = readCString(data, ps + 4, pe);
+        MA.nodeField(node, type === 'kind' ? 'schemeURI' : 'switch_attribute',
+                     firstString, ps + 4, pe - ps - 4);
+        var valueStart = ps + 5 + firstString.length;
+        if (valueStart < pe) {
+          var secondString = readCString(data, valueStart, pe);
+          MA.nodeField(node, type === 'kind' ? 'value' : 'attribute_list',
+                       secondString, valueStart, pe - valueStart);
+        }
+        return true;
+      }
+      case 'cprt': {
+        readFull(br, ps, node);
+        var copyrightLanguage = br.u16at(ps + 4);
+        MA.nodeField(node, 'language', String.fromCharCode(
+          0x60 + ((copyrightLanguage >> 10) & 0x1f),
+          0x60 + ((copyrightLanguage >> 5) & 0x1f),
+          0x60 + (copyrightLanguage & 0x1f)), ps + 4, 2);
+        MA.nodeField(node, 'copyright', readUtf8(data, ps + 6, pe), ps + 6, pe - ps - 6);
+        return true;
+      }
+      case 'vmhd': case 'smhd': case 'hmhd': case 'nmhd': case 'sthd': {
         readFull(br, ps, node);
         var mq = ps + 4;
         if (type === 'vmhd') {
@@ -901,7 +1030,35 @@
       case 'stss': parseStss(br, node, ps, pe, tk); return true;
       case 'stsh': parseStsh(br, node, ps, pe); return true;
       case 'sdtp': parseSdtp(br, node, ps, pe, tk); return true;
+      case 'sbgp': parseSbgp(br, node, ps, pe); return true;
+      case 'sgpd': parseSgpd(br, node, ps, pe); return true;
+      case 'saiz': parseSaiz(br, node, ps, pe); return true;
+      case 'saio': parseSaio(br, node, ps, pe); return true;
+      case 'subs': parseSubs(br, node, ps, pe); return true;
+      case 'padb': parsePadb(br, node, ps, pe); return true;
+      case 'stdp': parseStdp(br, node, ps, pe); return true;
+      case 'stsl': parseStsl(br, node, ps, pe); return true;
+      case 'cslg': parseCslg(br, node, ps, pe); return true;
       case 'dref': parseDref(br, node, ps, pe, P); return true;
+      case 'url ': case 'urn ': {
+        readFull(br, ps, node);
+        if (type === 'url ') {
+          MA.nodeField(node, 'location', readUtf8(data, ps + 4, pe), ps + 4, pe - ps - 4);
+        } else {
+          var urnName = readCString(data, ps + 4, pe);
+          MA.nodeField(node, 'name', urnName, ps + 4, pe - ps - 4);
+          var urnLocation = ps + 5 + urnName.length;
+          if (urnLocation < pe) {
+            MA.nodeField(node, 'location', readUtf8(data, urnLocation, pe), urnLocation, pe - urnLocation);
+          }
+        }
+        return true;
+      }
+      case 'imdt': case 'snim': {
+        readFull(br, ps, node);
+        payloadFields(node, br, ps + 4, pe);
+        return true;
+      }
       case 'pasp': {
         MA.nodeField(node, 'hSpacing', br.u32at(ps), ps, 4);
         MA.nodeField(node, 'vSpacing', br.u32at(ps + 4), ps + 4, 4);
@@ -912,6 +1069,38 @@
         MA.nodeField(node, 'cleanApertureWidthD', br.u32at(ps + 4), ps + 4, 4);
         MA.nodeField(node, 'cleanApertureHeightN', br.u32at(ps + 8), ps + 8, 4);
         MA.nodeField(node, 'cleanApertureHeightD', br.u32at(ps + 12), ps + 12, 4);
+        MA.nodeField(node, 'horizOffN', br.u32at(ps + 16), ps + 16, 4);
+        MA.nodeField(node, 'horizOffD', br.u32at(ps + 20), ps + 20, 4);
+        MA.nodeField(node, 'vertOffN', br.u32at(ps + 24), ps + 24, 4);
+        MA.nodeField(node, 'vertOffD', br.u32at(ps + 28), ps + 28, 4);
+        return true;
+      }
+      case 'clli': {
+        MA.nodeField(node, 'max_content_light_level', br.u16at(ps), ps, 2);
+        MA.nodeField(node, 'max_pic_average_light_level', br.u16at(ps + 2), ps + 2, 2);
+        return true;
+      }
+      case 'mdcv': case 'smdm': {
+        for (var primary = 0; primary < 3; primary++) {
+          MA.nodeField(node, 'display_primaries[' + primary + '].x', br.u16at(ps + primary * 4), ps + primary * 4, 2);
+          MA.nodeField(node, 'display_primaries[' + primary + '].y', br.u16at(ps + primary * 4 + 2), ps + primary * 4 + 2, 2);
+        }
+        MA.nodeField(node, 'white_point.x', br.u16at(ps + 12), ps + 12, 2);
+        MA.nodeField(node, 'white_point.y', br.u16at(ps + 14), ps + 14, 2);
+        MA.nodeField(node, 'luminance_max', br.u32at(ps + 16), ps + 16, 4);
+        MA.nodeField(node, 'luminance_min', br.u32at(ps + 20), ps + 20, 4);
+        return true;
+      }
+      case 'auxi': {
+        readFull(br, ps, node);
+        MA.nodeField(node, 'aux_track_type', readCString(data, ps + 4, pe), ps + 4, pe - ps - 4);
+        return true;
+      }
+      case 'srat': {
+        readFull(br, ps, node);
+        var samplingRate = br.u32at(ps + 4);
+        MA.nodeField(node, 'sampling_rate', samplingRate, ps + 4, 4);
+        if (tk) tk.config.sampleRate = samplingRate;
         return true;
       }
       case 'colr': {
@@ -949,6 +1138,110 @@
       case 'av1C': parseAv1C(br, node, ps, pe, tk, P); return true;
       case 'vpcC': parseVpcC(br, node, ps, pe, tk, P); return true;
       case 'esds': parseEsds(br, node, ps, pe, tk, P); return true;
+      case 'iods': parseIods(br, node, ps, pe); return true;
+      case 'tenc': parseTenc(br, node, ps, pe, P); return true;
+      case 'senc': parseSenc(br, node, ps, pe, P); return true;
+      case 'iKMS': {
+        readFull(br, ps, node);
+        MA.nodeField(node, 'kms_URI', readCString(data, ps + 4, pe) || '(empty)', ps + 4, pe - ps - 4);
+        return true;
+      }
+      case 'iSFM': {
+        readFull(br, ps, node);
+        MA.nodeField(node, 'selective_encryption', br.u8at(ps + 4), ps + 4, 1);
+        MA.nodeField(node, 'key_indicator_length', br.u8at(ps + 5) + ' bits', ps + 5, 1);
+        MA.nodeField(node, 'IV_length', br.u8at(ps + 6) + ' bits', ps + 6, 1);
+        return true;
+      }
+      case 'iSLT': {
+        readFull(br, ps, node);
+        MA.nodeField(node, 'salt', br.u64at(ps + 4), ps + 4, 8);
+        return true;
+      }
+      case 'ftab': parseFtab(br, node, ps, pe); return true;
+      case 'txtC': {
+        readFull(br, ps, node);
+        MA.nodeField(node, 'text', readUtf8(data, ps + 4, pe), ps + 4, pe - ps - 4);
+        return true;
+      }
+      case 'name': {
+        MA.nodeField(node, 'name', readUtf8(data, ps, pe), ps, pe - ps);
+        return true;
+      }
+      case 'tims': {
+        MA.nodeField(node, 'time_scale', br.u32at(ps), ps, 4);
+        return true;
+      }
+      case 'tsro': {
+        var tsroOff = br.u32at(ps);
+        MA.nodeField(node, 'time_offset', tsroOff >= 0x80000000 ? tsroOff - 0x100000000 : tsroOff, ps, 4);
+        return true;
+      }
+      case 'tssy': {
+        MA.nodeField(node, 'timestamp_sync', br.u32at(ps), ps, 4);
+        return true;
+      }
+      case 'stvi': {
+        readFull(br, ps, node);
+        var stviWord = br.u32at(ps + 4);
+        MA.nodeField(node, 'single_view_allowed', stviWord & 3, ps + 4, 4);
+        MA.nodeField(node, 'stereo_scheme', br.u32at(ps + 8), ps + 8, 4);
+        var stviLen = br.u32at(ps + 12);
+        MA.nodeField(node, 'length', stviLen, ps + 12, 4);
+        if (stviLen && ps + 16 + stviLen <= pe) {
+          MA.nodeField(node, 'stereo_indication_type',
+                       hexBytes(br, ps + 16, Math.min(stviLen, 16)), ps + 16, stviLen);
+        }
+        return true;
+      }
+      case 'stri': {
+        readFull(br, ps, node);
+        MA.nodeField(node, 'switch_group', br.u16at(ps + 4), ps + 4, 2);
+        MA.nodeField(node, 'alternate_group', br.u16at(ps + 6), ps + 6, 2);
+        MA.nodeField(node, 'sub_track_ID', br.u32at(ps + 8), ps + 8, 4);
+        var attrs = [];
+        for (var ap = ps + 12; ap + 4 <= pe; ap += 4) attrs.push(br.fourcc(ap));
+        if (attrs.length) MA.nodeField(node, 'attribute_list', attrs.join(', '), ps + 12, attrs.length * 4);
+        return true;
+      }
+      case 'stsg': {
+        readFull(br, ps, node);
+        MA.nodeField(node, 'grouping_type', "'" + br.fourcc(ps + 4) + "'", ps + 4, 4);
+        var stsgCount = entryCount(br.u16at(ps + 8), ps + 8, pe, 2, node, 'item_count');
+        MA.nodeField(node, 'item_count', stsgCount, ps + 8, 2);
+        var stsgIds = [];
+        for (var si = 0; si < stsgCount && ps + 10 + si * 4 + 4 <= pe; si++) {
+          stsgIds.push(br.u32at(ps + 10 + si * 4));
+        }
+        if (stsgIds.length) MA.nodeField(node, 'item_IDs', stsgIds.join(', '), ps + 10, stsgIds.length * 4);
+        return true;
+      }
+      case 'segr': parseSegr(br, node, ps, pe); return true;
+      case 'fpar': parseFpar(br, node, ps, pe); return true;
+      case 'fecr': case 'fire': parseReservoir(br, node, ps, pe); return true;
+      case 'gitn': parseGitn(br, node, ps, pe); return true;
+      case 'tpay': {
+        MA.nodeField(node, 'bytes_sent', br.u32at(ps), ps, 4);
+        return true;
+      }
+      case 'clef': {
+        MA.nodeField(node, 'cleanApertureWidthN', br.u32at(ps), ps, 4);
+        MA.nodeField(node, 'cleanApertureWidthD', br.u32at(ps + 4), ps + 4, 4);
+        MA.nodeField(node, 'cleanApertureHeightN', br.u32at(ps + 8), ps + 8, 4);
+        MA.nodeField(node, 'cleanApertureHeightD', br.u32at(ps + 12), ps + 12, 4);
+        MA.nodeField(node, 'horizOffN', br.u32at(ps + 16), ps + 16, 4);
+        MA.nodeField(node, 'horizOffD', br.u32at(ps + 20), ps + 20, 4);
+        MA.nodeField(node, 'vertOffN', br.u32at(ps + 24), ps + 24, 4);
+        MA.nodeField(node, 'vertOffD', br.u32at(ps + 28), ps + 28, 4);
+        return true;
+      }
+      case 'prof': case 'enof': {
+        MA.nodeField(node, 'widthN', br.u32at(ps), ps, 4);
+        MA.nodeField(node, 'widthD', br.u32at(ps + 4), ps + 4, 4);
+        MA.nodeField(node, 'heightN', br.u32at(ps + 8), ps + 8, 4);
+        MA.nodeField(node, 'heightD', br.u32at(ps + 12), ps + 12, 4);
+        return true;
+      }
       case 'dvcC': case 'dvvC': {
         MA.nodeField(node, 'dv_version_major', data[ps], ps, 1);
         MA.nodeField(node, 'dv_version_minor', data[ps + 1], ps + 1, 1);
@@ -978,6 +1271,13 @@
       }
       case 'trun': parseTrun(br, node, ps, pe, P); return true;
       case 'trex': parseTrex(br, node, ps, pe, P); return true;
+      case 'trep': parseTrep(br, node, ps, pe, P, depth); return true;
+      case 'leva': parseLeva(br, node, ps, pe); return true;
+      case 'assp': {
+        readFull(br, ps, node);
+        payloadFields(node, br, ps + 4, pe);
+        return true;
+      }
       case 'mehd': {
         var mf = readFull(br, ps, node);
         MA.nodeField(node, 'fragment_duration', String(mf.version === 1 ? br.u64at(ps + 4) : br.u32at(ps + 4)),
@@ -985,13 +1285,30 @@
         return true;
       }
       case 'sidx': parseSidx(br, node, ps, pe); return true;
-      case 'pssh': {
+      case 'ssix': parseSsix(br, node, ps, pe); return true;
+      case 'tfra': parseTfra(br, node, ps, pe); return true;
+      case 'mfro': {
         readFull(br, ps, node);
+        MA.nodeField(node, 'size', br.u32at(ps + 4), ps + 4, 4);
+        return true;
+      }
+      case 'pssh': {
+        var psshVersion = readFull(br, ps, node).version;
         MA.nodeField(node, 'system_ID', br.guid(ps + 4), ps + 4, 16);
-        var kidCount = br.u32at(ps + 20);
-        MA.nodeField(node, 'kid_count', kidCount, ps + 20, 4);
-        MA.nodeField(node, 'data_size', pe - (ps + 24 + kidCount * 16), ps + 24 + kidCount * 16,
-                     Math.max(0, pe - (ps + 24 + kidCount * 16)));
+        var psshPos = ps + 20, kidCount = 0;
+        if (psshVersion > 0) {
+          kidCount = entryCount(br.u32at(psshPos), psshPos, pe, 16, node, 'KID_count');
+          MA.nodeField(node, 'KID_count', kidCount, psshPos, 4);
+          psshPos += 4;
+          for (var kid = 0; kid < kidCount; kid++) {
+            if (kid < MAX_FIELD_ROWS) MA.nodeField(node, 'KID[' + kid + ']', hexBytes(br, psshPos, 16), psshPos, 16);
+            psshPos += 16;
+          }
+        }
+        var psshDataSize = br.u32at(psshPos);
+        MA.nodeField(node, 'data_size', psshDataSize, psshPos, 4);
+        MA.nodeField(node, 'data', Math.min(psshDataSize, Math.max(0, pe - psshPos - 4)) + ' bytes',
+                     psshPos + 4, Math.max(0, pe - psshPos - 4));
         P.notes.push('File contains a Protection System Specific Header (DRM).');
         return true;
       }
@@ -1031,22 +1348,51 @@
         return true;
       }
       case 'irot': {
-        readFull(br, ps, node);
-        var angle = (data[ps + 4] & 3) * 90;
-        MA.nodeField(node, 'angle', angle + '°', ps + 4, 1);
+        var angle = (data[ps] & 3) * 90;
+        MA.nodeField(node, 'angle', angle + '°', ps, 1);
         P.lastIrot = angle;
         return true;
       }
       case 'ipma': parseIpma(br, node, ps, pe, P); return true;
       case 'idat': {
-        readFull(br, ps, node);
-        P.idatOffset = ps + 4;
-        MA.nodeField(node, 'data', (pe - ps - 4) + ' bytes', ps + 4, Math.max(0, pe - ps - 4));
+        P.idatOffset = ps;
+        MA.nodeField(node, 'data', (pe - ps) + ' bytes', ps, pe - ps);
         return true;
       }
       case 'iloc': parseIloc(br, node, ps, pe, P); return true;
       case 'iinf': parseIinf(br, node, ps, pe, P, depth); return true;
       case 'infe': parseInfe(br, node, ps, pe, P); return true;
+      case 'xml ': case 'bxml': {
+        readFull(br, ps, node);
+        if (type === 'xml ') MA.nodeField(node, 'xml', readUtf8(data, ps + 4, pe), ps + 4, pe - ps - 4);
+        else MA.nodeField(node, 'binary_xml', (pe - ps - 4) + ' bytes', ps + 4, pe - ps - 4);
+        return true;
+      }
+      case 'vttC': case 'vlab': case 'sdp ': case 'uri ': {
+        MA.nodeField(node, type === 'vttC' ? 'config' : type === 'vlab' ? 'source_label' : 'text',
+                     readUtf8(data, ps, pe), ps, pe - ps);
+        return true;
+      }
+      case 'trpy': case 'nump': case 'tpyl': {
+        MA.nodeField(node, type === 'nump' ? 'packet_count' : 'byte_count', String(br.u64at(ps)), ps, 8);
+        return true;
+      }
+      case 'npck': case 'totl': case 'dimm': case 'dmed': case 'drep':
+      case 'tmin': case 'tmax': case 'pmax': case 'dmax':
+      case 'tims': case 'tsro': case 'snro': case 'rssr': {
+        MA.nodeField(node, 'value', br.u32at(ps), ps, 4);
+        return true;
+      }
+      case 'maxr': {
+        MA.nodeField(node, 'granularity', br.u32at(ps), ps, 4);
+        MA.nodeField(node, 'max_data_rate', br.u32at(ps + 4), ps + 4, 4);
+        return true;
+      }
+      case 'payt': {
+        MA.nodeField(node, 'payload_ID', br.u32at(ps), ps, 4);
+        MA.nodeField(node, 'rtpmap', readCString(data, ps + 4, pe), ps + 4, pe - ps - 4);
+        return true;
+      }
       case 'mdat': return true;             // payload is media data, not structure
       case 'free': case 'skip': case 'wide': case 'junk': return true;
 
@@ -1110,6 +1456,92 @@
   }
 
   /* ---------------------------------------------------------- full boxes */
+
+  function parsePdin(br, node, ps, pe) {
+    readFull(br, ps, node);
+    var count = Math.floor((pe - ps - 4) / 8);
+    for (var i = 0; i < Math.min(count, MAX_FIELD_ROWS); i++) {
+      var p = ps + 4 + i * 8;
+      MA.nodeField(node, 'entry[' + i + '].rate', br.u32at(p) + ' B/s', p, 4);
+      MA.nodeField(node, 'entry[' + i + '].initial_delay', br.u32at(p + 4) + ' ms', p + 4, 4);
+    }
+    if (count > MAX_FIELD_ROWS) MA.nodeNote(node, '… ' + (count - MAX_FIELD_ROWS) + ' more entries');
+  }
+
+  function parsePrft(br, node, ps, pe) {
+    var f = readFull(br, ps, node);
+    MA.nodeField(node, 'reference_track_ID', br.u32at(ps + 4), ps + 4, 4);
+    MA.nodeField(node, 'ntp_timestamp', String(br.u64at(ps + 8)), ps + 8, 8);
+    MA.nodeField(node, 'media_time', String(f.version === 1 ? br.u64at(ps + 16) : br.u32at(ps + 16)),
+                 ps + 16, f.version === 1 ? 8 : 4);
+  }
+
+  function parseEmsg(br, node, ps, pe) {
+    var f = readFull(br, ps, node), data = br.u8, p = ps + 4;
+    var scheme, value, timescale, presentationTime, presentationDelta, duration, id;
+    if (f.version === 0) {
+      scheme = readCString(data, p, pe); p += scheme.length + 1;
+      value = readCString(data, p, pe); p += value.length + 1;
+      timescale = br.u32at(p);
+      presentationDelta = br.u32at(p + 4);
+      duration = br.u32at(p + 8);
+      id = br.u32at(p + 12);
+      p += 16;
+    } else {
+      timescale = br.u32at(p);
+      presentationTime = br.u64at(p + 4);
+      duration = br.u32at(p + 12);
+      id = br.u32at(p + 16);
+      p += 20;
+      scheme = readCString(data, p, pe); p += scheme.length + 1;
+      value = readCString(data, p, pe); p += value.length + 1;
+    }
+    MA.nodeField(node, 'scheme_id_uri', scheme, ps + 4, 0);
+    MA.nodeField(node, 'value', value, ps + 4, 0);
+    MA.nodeField(node, 'timescale', timescale, ps + 4, 0);
+    if (f.version === 0) MA.nodeField(node, 'presentation_time_delta', presentationDelta, ps + 4, 0);
+    else MA.nodeField(node, 'presentation_time', String(presentationTime), ps + 4, 0);
+    MA.nodeField(node, 'event_duration', duration, ps + 4, 0);
+    MA.nodeField(node, 'id', id, ps + 4, 0);
+    MA.nodeField(node, 'message_data', (pe - p) + ' bytes', p, pe - p);
+  }
+
+  function parseTrep(br, node, ps, pe, P, depth) {
+    readFull(br, ps, node);
+    MA.nodeField(node, 'track_ID', br.u32at(ps + 4), ps + 4, 4);
+    node.children = walkBoxes(br, ps + 8, pe, depth + 1, P, [], 'trep');
+  }
+
+  function parseLeva(br, node, ps, pe) {
+    readFull(br, ps, node);
+    var data = br.u8, count = data[ps + 4], p = ps + 5;
+    MA.nodeField(node, 'level_count', count, ps + 4, 1);
+    for (var i = 0; i < count && p + 5 <= pe; i++) {
+      var trackId = br.u32at(p), assignment = data[p + 4];
+      var assignmentType = assignment & 0x7f;
+      if (i < MAX_FIELD_ROWS) {
+        MA.nodeField(node, 'level[' + i + '].track_ID', trackId, p, 4);
+        MA.nodeField(node, 'level[' + i + '].padding_flag', (assignment >> 7) & 1, p + 4, 1);
+        MA.nodeField(node, 'level[' + i + '].assignment_type', assignmentType, p + 4, 1);
+      }
+      p += 5;
+      if (assignmentType === 0 || assignmentType === 1) {
+        if (p + 4 > pe) break;
+        if (i < MAX_FIELD_ROWS) MA.nodeField(node, 'level[' + i + '].grouping_type', "'" + br.fourcc(p) + "'", p, 4);
+        p += 4;
+        if (assignmentType === 1) {
+          if (p + 4 > pe) break;
+          if (i < MAX_FIELD_ROWS) MA.nodeField(node, 'level[' + i + '].grouping_type_parameter', br.u32at(p), p, 4);
+          p += 4;
+        }
+      } else if (assignmentType === 4) {
+        if (p + 4 > pe) break;
+        if (i < MAX_FIELD_ROWS) MA.nodeField(node, 'level[' + i + '].sub_track_id', br.u32at(p), p, 4);
+        p += 4;
+      }
+    }
+    if (count > MAX_FIELD_ROWS) MA.nodeNote(node, '… ' + (count - MAX_FIELD_ROWS) + ' more levels');
+  }
 
   function parseMvhd(br, node, ps, pe, P) {
     var f = readFull(br, ps, node);
@@ -1236,6 +1668,12 @@
       s += data[i] >= 32 ? String.fromCharCode(data[i]) : '.';
     }
     return s;
+  }
+
+  function hexBytes(br, start, count) {
+    var s = '';
+    for (var i = 0; i < count; i++) s += MA.pad(br.u8at(start + i).toString(16), 2, '0');
+    return '0x' + s.toUpperCase();
   }
 
   function parseElst(br, node, ps, pe, tk) {
@@ -1471,27 +1909,203 @@
     var n = entryCount(br.u32at(ps + 4), ps, pe, 8, node, 'entry_count');
     MA.nodeField(node, 'entry_count', n, ps + 4, 4);
     for (var i = 0; i < Math.min(n, MAX_FIELD_ROWS); i++) {
-      MA.nodeField(node, 'entry[' + i + '].sync_sample_number', br.u32at(ps + 8 + i * 8), ps + 8 + i * 8, 4);
+      MA.nodeField(node, 'entry[' + i + '].shadowed_sample_number', br.u32at(ps + 8 + i * 8), ps + 8 + i * 8, 4);
+      MA.nodeField(node, 'entry[' + i + '].sync_sample_number', br.u32at(ps + 12 + i * 8), ps + 12 + i * 8, 4);
     }
   }
 
   function parseSdtp(br, node, ps, pe, tk) {
     readFull(br, ps, node);
-    var n = Math.min(pe - ps - 4, MAX_FIELD_ROWS);
-    MA.nodeField(node, 'sample_count (from stsz)', pe - ps - 4, ps + 4, Math.max(0, pe - ps - 4));
+    var count = Math.max(0, pe - ps - 4), shown = Math.min(count, MAX_FIELD_ROWS);
+    MA.nodeField(node, 'sample_count (from stsz)', count, ps + 4, count);
     var isLeading = [], dependsOn = [], isDependedOn = [], hasRedundancy = [];
-    for (var i = 0; i < n; i++) {
+    for (var i = 0; i < count; i++) {
       var b = br.u8at(ps + 4 + i);
       isLeading.push((b >> 6) & 3);
       dependsOn.push((b >> 4) & 3);
       isDependedOn.push((b >> 2) & 3);
       hasRedundancy.push(b & 3);
     }
-    if (n) {
-      MA.nodeField(node, 'sample_depends_on (first ' + n + ')', dependsOn.join(','), ps + 4, n);
+    if (count) {
+      MA.nodeField(node, 'sample_depends_on (first ' + shown + ')',
+                   dependsOn.slice(0, shown).join(','), ps + 4, count);
     }
+    if (count > shown) MA.nodeNote(node, '… ' + (count - shown) + ' more samples');
     if (tk) tk.samples.sdtp = { isLeading: isLeading, dependsOn: dependsOn,
                                 isDependedOn: isDependedOn, hasRedundancy: hasRedundancy };
+  }
+
+  function parseSbgp(br, node, ps, pe) {
+    var f = readFull(br, ps, node), p = ps + 4;
+    MA.nodeField(node, 'grouping_type', "'" + br.fourcc(p) + "'", p, 4); p += 4;
+    if (f.version === 1) {
+      MA.nodeField(node, 'grouping_type_parameter', br.u32at(p), p, 4); p += 4;
+    }
+    var count = entryCount(br.u32at(p), p, pe, 8, node, 'entry_count');
+    MA.nodeField(node, 'entry_count', count, p, 4); p += 4;
+    for (var i = 0; i < count; i++) {
+      if (i < MAX_FIELD_ROWS) {
+        MA.nodeField(node, 'entry[' + i + '].sample_count', br.u32at(p), p, 4);
+        MA.nodeField(node, 'entry[' + i + '].group_description_index', br.u32at(p + 4), p + 4, 4);
+      }
+      p += 8;
+    }
+    if (count > MAX_FIELD_ROWS) MA.nodeNote(node, '… ' + (count - MAX_FIELD_ROWS) + ' more entries');
+  }
+
+  function parseSgpd(br, node, ps, pe) {
+    var f = readFull(br, ps, node), p = ps + 4;
+    MA.nodeField(node, 'grouping_type', "'" + br.fourcc(p) + "'", p, 4); p += 4;
+    var defaultLength = 0;
+    if (f.version >= 1) {
+      defaultLength = br.u32at(p);
+      MA.nodeField(node, 'default_length', defaultLength, p, 4); p += 4;
+    }
+    if (f.version >= 2) {
+      MA.nodeField(node, 'default_sample_description_index', br.u32at(p), p, 4); p += 4;
+    }
+    var count = br.u32at(p);
+    MA.nodeField(node, 'entry_count', count, p, 4); p += 4;
+    if (f.version === 0) {
+      payloadFields(node, br, p, pe);
+      MA.nodeNote(node, 'Version 0 description sizes depend on the grouping type.');
+      return;
+    }
+    count = entryCount(count, p, pe, defaultLength || 4, node, 'entry_count');
+    for (var i = 0; i < count && p < pe; i++) {
+      var length = defaultLength;
+      if (!length) {
+        length = br.u32at(p);
+        if (i < MAX_FIELD_ROWS) MA.nodeField(node, 'entry[' + i + '].description_length', length, p, 4);
+        p += 4;
+      }
+      length = Math.min(length, pe - p);
+      if (i < MAX_FIELD_ROWS) {
+        if (length === 2 && (br.fourcc(ps + 4) === 'roll' || br.fourcc(ps + 4) === 'prol')) {
+          var distance = br.u16at(p); if (distance >= 0x8000) distance -= 0x10000;
+          MA.nodeField(node, 'entry[' + i + '].roll_distance', distance, p, 2);
+        } else {
+          MA.nodeField(node, 'entry[' + i + '].description', length + ' bytes', p, length);
+        }
+      }
+      p += length;
+    }
+    if (count > MAX_FIELD_ROWS) MA.nodeNote(node, '… ' + (count - MAX_FIELD_ROWS) + ' more entries');
+  }
+
+  function parseSaiz(br, node, ps, pe) {
+    var f = readFull(br, ps, node), p = ps + 4;
+    if (f.flags & 1) {
+      MA.nodeField(node, 'aux_info_type', "'" + br.fourcc(p) + "'", p, 4);
+      MA.nodeField(node, 'aux_info_type_parameter', br.u32at(p + 4), p + 4, 4);
+      p += 8;
+    }
+    var defaultSize = br.u8at(p);
+    MA.nodeField(node, 'default_sample_info_size', defaultSize, p, 1);
+    var count = br.u32at(p + 1);
+    MA.nodeField(node, 'sample_count', count, p + 1, 4);
+    p += 5;
+    if (!defaultSize) {
+      count = entryCount(count, p, pe, 1, node, 'sample_count');
+      var sizes = [];
+      for (var i = 0; i < count; i++) sizes.push(br.u8at(p + i));
+      MA.nodeField(node, 'sample_info_sizes (first ' + Math.min(count, MAX_FIELD_ROWS) + ')',
+                   sizes.slice(0, MAX_FIELD_ROWS).join(', '), p, count);
+      if (count > MAX_FIELD_ROWS) MA.nodeNote(node, '… ' + (count - MAX_FIELD_ROWS) + ' more sizes');
+    }
+  }
+
+  function parseSaio(br, node, ps, pe) {
+    var f = readFull(br, ps, node), p = ps + 4;
+    if (f.flags & 1) {
+      MA.nodeField(node, 'aux_info_type', "'" + br.fourcc(p) + "'", p, 4);
+      MA.nodeField(node, 'aux_info_type_parameter', br.u32at(p + 4), p + 4, 4);
+      p += 8;
+    }
+    var width = f.version === 0 ? 4 : 8;
+    var count = entryCount(br.u32at(p), p, pe, width, node, 'entry_count');
+    MA.nodeField(node, 'entry_count', count, p, 4); p += 4;
+    for (var i = 0; i < count; i++) {
+      if (i < MAX_FIELD_ROWS) MA.nodeField(node, 'offset[' + i + ']', String(width === 4 ? br.u32at(p) : br.u64at(p)), p, width);
+      p += width;
+    }
+    if (count > MAX_FIELD_ROWS) MA.nodeNote(node, '… ' + (count - MAX_FIELD_ROWS) + ' more offsets');
+  }
+
+  function parseSubs(br, node, ps, pe) {
+    var f = readFull(br, ps, node), p = ps + 4;
+    var count = entryCount(br.u32at(p), p, pe, 6, node, 'entry_count');
+    MA.nodeField(node, 'entry_count', count, p, 4); p += 4;
+    var sizeWidth = f.version === 1 ? 4 : 2;
+    for (var i = 0; i < count && p + 6 <= pe; i++) {
+      if (i < MAX_FIELD_ROWS) MA.nodeField(node, 'entry[' + i + '].sample_delta', br.u32at(p), p, 4);
+      var subCount = br.u16at(p + 4);
+      if (i < MAX_FIELD_ROWS) MA.nodeField(node, 'entry[' + i + '].subsample_count', subCount, p + 4, 2);
+      p += 6;
+      for (var j = 0; j < subCount && p + sizeWidth + 6 <= pe; j++) {
+        var subSize = sizeWidth === 4 ? br.u32at(p) : br.u16at(p);
+        if (i < MAX_FIELD_ROWS && j < MAX_FIELD_ROWS) {
+          MA.nodeField(node, 'entry[' + i + '].subsample[' + j + '].size', subSize, p, sizeWidth);
+          MA.nodeField(node, 'entry[' + i + '].subsample[' + j + '].priority', br.u8at(p + sizeWidth), p + sizeWidth, 1);
+          MA.nodeField(node, 'entry[' + i + '].subsample[' + j + '].discardable', br.u8at(p + sizeWidth + 1), p + sizeWidth + 1, 1);
+          MA.nodeField(node, 'entry[' + i + '].subsample[' + j + '].reserved', br.u32at(p + sizeWidth + 2), p + sizeWidth + 2, 4);
+        }
+        p += sizeWidth + 6;
+      }
+    }
+  }
+
+  function parsePadb(br, node, ps, pe) {
+    readFull(br, ps, node);
+    var count = br.u32at(ps + 4);
+    MA.nodeField(node, 'sample_count', count, ps + 4, 4);
+    var max = Math.min(count, Math.max(0, (pe - ps - 8) * 2)), values = [];
+    for (var i = 0; i < max; i++) {
+      var b = br.u8at(ps + 8 + (i >> 1));
+      values.push(i & 1 ? b & 7 : (b >> 4) & 7);
+    }
+    MA.nodeField(node, 'pad_bits (first ' + Math.min(max, MAX_FIELD_ROWS) + ')',
+                 values.slice(0, MAX_FIELD_ROWS).join(', '), ps + 8, Math.ceil(max / 2));
+    if (max < count) MA.nodeNote(node, 'Padding table truncated: declared ' + count + ', decoded ' + max + '.');
+  }
+
+  function parseStdp(br, node, ps, pe) {
+    readFull(br, ps, node);
+    var count = Math.floor((pe - ps - 4) / 2), priorities = [];
+    for (var i = 0; i < count; i++) priorities.push(br.u16at(ps + 4 + i * 2));
+    MA.nodeField(node, 'sample_count', count, ps + 4, 0);
+    MA.nodeField(node, 'priority (first ' + Math.min(count, MAX_FIELD_ROWS) + ')',
+                 priorities.slice(0, MAX_FIELD_ROWS).join(', '), ps + 4, count * 2);
+  }
+
+  function parseStsl(br, node, ps, pe) {
+    readFull(br, ps, node);
+    var data = br.u8;
+    MA.nodeField(node, 'reserved', data[ps + 4], ps + 4, 1);
+    MA.nodeField(node, 'constraint_flag', (data[ps + 5] >> 7) & 1, ps + 5, 1);
+    MA.nodeField(node, 'scale_method', data[ps + 5] & 0x7f, ps + 5, 1);
+    var centerX = br.u16at(ps + 6), centerY = br.u16at(ps + 8);
+    MA.nodeField(node, 'display_center_x', centerX >= 0x8000 ? centerX - 0x10000 : centerX, ps + 6, 2);
+    MA.nodeField(node, 'display_center_y', centerY >= 0x8000 ? centerY - 0x10000 : centerY, ps + 8, 2);
+    MA.nodeField(node, 'scale_numerator', br.u32at(ps + 10), ps + 10, 4);
+    MA.nodeField(node, 'scale_denominator', br.u32at(ps + 14), ps + 14, 4);
+  }
+
+  function parseCslg(br, node, ps, pe) {
+    var f = readFull(br, ps, node), p = ps + 4;
+    var count = f.version === 0 ? br.u32at(p) : 1;
+    if (f.version === 0) {
+      MA.nodeField(node, 'entry_count', count, p, 4); p += 4;
+    }
+    count = entryCount(count, p, pe, 20, node, 'entry_count');
+    for (var i = 0; i < count && p + 20 <= pe; i++) {
+      var labels = ['compositionToDTSShift', 'leastDecodeToDisplayDelta',
+                    'greatestDecodeToDisplayDelta', 'compositionStartTime', 'compositionEndTime'];
+      for (var k = 0; k < labels.length; k++) {
+        if (i < MAX_FIELD_ROWS) MA.nodeField(node, 'entry[' + i + '].' + labels[k], br.u32at(p) | 0, p, 4);
+        p += 4;
+      }
+    }
   }
 
   /* ------------------------------------------------------- sample entries */
@@ -1585,21 +2199,81 @@
           tk.config.sampleRate = rate;
           tk.config.kind = 'audio';
         }
+      } else if (HINT_ENTRIES[entryType]) {
+        p += 6;
+        MA.nodeField(en, 'data_reference_index', br.u16at(p), p, 2); p += 2;
+        if (p + 8 <= entryEnd) {
+          MA.nodeField(en, 'hinttrackversion', br.u16at(p), p, 2);
+          MA.nodeField(en, 'highestcompatibleversion', br.u16at(p + 2), p + 2, 2);
+          MA.nodeField(en, 'maxpacketsize', br.u32at(p + 4), p + 4, 4);
+          p += 8;
+        }
+        if (tk) {
+          tk.config.codecType = tk.config.codecType || entryType;
+          tk.config.kind = 'hint';
+        }
+      } else if (entryType === 'tx3g') {
+        p += 6;
+        MA.nodeField(en, 'data_reference_index', br.u16at(p), p, 2); p += 2;
+        MA.nodeField(en, 'display_flags', '0x' + MA.pad(br.u32at(p).toString(16), 8, '0'), p, 4); p += 4;
+        MA.nodeField(en, 'justification',
+                     ((br.u8at(p) << 24) >> 24) + ' / ' + ((br.u8at(p + 1) << 24) >> 24), p, 2); p += 2;
+        MA.nodeField(en, 'background_color_rgba', hexBytes(br, p, 4), p, 4); p += 4;
+        MA.nodeField(en, 'default_text_box',
+                     [br.u16at(p), br.u16at(p + 2), br.u16at(p + 4), br.u16at(p + 6)].join(', '), p, 8); p += 8;
+        MA.nodeField(en, 'style.start_char', br.u16at(p), p, 2);
+        MA.nodeField(en, 'style.end_char', br.u16at(p + 2), p + 2, 2);
+        MA.nodeField(en, 'style.font_ID', br.u16at(p + 4), p + 4, 2);
+        MA.nodeField(en, 'style.face_style_flags', br.u8at(p + 6), p + 6, 1);
+        MA.nodeField(en, 'style.font_size', br.u8at(p + 7), p + 7, 1);
+        MA.nodeField(en, 'style.text_color_rgba', hexBytes(br, p + 8, 4), p + 8, 4);
+        p += 12;
+        if (tk) {
+          tk.config.codecType = tk.config.codecType || entryType;
+          tk.config.kind = 'subtitle';
+        }
+      } else if (entryType === 'wvtt' || entryType === 'stpp' || entryType === 'stxt' ||
+                 entryType === 'metx' || entryType === 'mett' || entryType === 'sbtt') {
+        p += 6;
+        MA.nodeField(en, 'data_reference_index', br.u16at(p), p, 2); p += 2;
+
+        /* Every text/metadata entry is SampleEntry followed by NUL-terminated
+         * strings; only the count differs per fourcc. */
+        var textFields = entryType === 'stpp'
+          ? ['namespace', 'schema_location', 'auxiliary_mime_types']
+          : entryType === 'wvtt' ? []
+          : entryType === 'metx'
+            ? ['content_encoding', 'namespace', 'schema_location', 'auxiliary_mime_types']
+            : ['content_encoding', 'mime_format'];
+        textFields.forEach(function (name) {
+          if (p >= entryEnd) return;
+          var s = readCString(br.u8, p, entryEnd);
+          MA.nodeField(en, name, s || '(empty)', p, s.length + 1);
+          p += s.length + 1;
+          if (name === 'mime_format' && tk) tk.config.mimeType = s;
+        });
+        if (tk) {
+          tk.config.codecType = tk.config.codecType || entryType;
+          tk.config.kind = 'subtitle';
+        }
       } else {
         p += 6;
         MA.nodeField(en, 'data_reference_index', br.u16at(p), p, 2); p += 2;
-        if (SUBTITLE_ENTRIES[entryType] && p + 8 <= entryEnd) {
-          MA.nodeField(en, 'reserved', br.u32at(p), p, 4); p += 4;
-          MA.nodeField(en, 'reserved', br.u32at(p), p, 4); p += 4;
-        }
         if (tk) {
           tk.config.codecType = tk.config.codecType || entryType;
           tk.config.kind = SUBTITLE_ENTRIES[entryType] ? 'subtitle' : 'other';
         }
       }
 
-      // Child boxes of the sample entry (avcC, hvcC, esds, pasp, colr, sinf …)
-      if (p + 8 <= entryEnd) {
+      // Child boxes of the sample entry (avcC, hvcC, esds, pasp, colr, sinf …).
+      // For unrecognised entries the payload is not necessarily a box chain
+      // (raw video such as j420, vendor sound descriptions), so verify first.
+      var knownEntry = VISUAL_ENTRIES[entryType] || IMAGE_ENTRIES[entryType] ||
+                       AUDIO_ENTRIES[entryType] || HINT_ENTRIES[entryType] ||
+                       entryType === 'tx3g' || entryType === 'wvtt' || entryType === 'stpp' ||
+                       entryType === 'stxt' || entryType === 'metx' || entryType === 'mett' ||
+                       entryType === 'sbtt';
+      if (p + 8 <= entryEnd && (knownEntry || isBoxChain(br, p, entryEnd))) {
         en.children = walkBoxes(br, p, entryEnd, depth + 1, P, [], entryType);
       }
       if (tk) tk.stsdNode = en;
@@ -1609,6 +2283,256 @@
   }
 
   /* ---------------------------------------------- codec configuration boxes */
+
+  /* ------------------------------------------------ systems / CENC / FEC */
+
+  var DESCR_TAGS = {
+    0x01: 1, 0x03: 1, 0x04: 1, 0x05: 1, 0x06: 1, 0x0e: 1, 0x0f: 1, 0x10: 1
+  };
+
+  /** True when [p, end) is a well-formed MPEG-4 descriptor chain. */
+  function looksLikeDescriptors(br, p, end) {
+    if (p >= end) return true;                 // only the profile bytes remain
+    var data = br.u8, guard = 0;
+    while (p < end && guard++ < 16) {
+      if (!DESCR_TAGS[data[p]]) return false;
+      var len = 0, used = 0, b;
+      p++;
+      do {
+        b = data[p++]; len = (len << 7) | (b & 0x7f); used++;
+      } while (p < end && (b & 0x80) && used < 4);
+      p += len;
+      if (p > end) return false;
+    }
+    return true;
+  }
+
+  function parseIods(br, node, ps, pe) {
+    readFull(br, ps, node);
+    var data = br.u8;
+    var TAG = {
+      0x01: 'ObjectDescriptor', 0x10: 'InitialObjectDescriptor',
+      0x03: 'ES_Descriptor', 0x0e: 'ES_ID_Inc', 0x0f: 'ES_ID_Ref'
+    };
+    function descrLength(p, end) {
+      var len = 0, used = 0, b;
+      while (p < end && used < 4) {
+        b = data[p++]; len = (len << 7) | (b & 0x7f); used++;
+        if (!(b & 0x80)) break;
+      }
+      return { len: len, next: p };
+    }
+
+    var p = ps + 4, guard = 0;
+    while (p + 2 <= pe && ++guard < 32) {
+      var tag = data[p];
+      var r = descrLength(p + 1, pe);
+      var start = r.next, end = Math.min(pe, start + r.len);
+      if (tag === 0x01 || tag === 0x10) {
+        if (start + 2 > end) break;
+        var word = br.u16at(start);
+        MA.nodeField(node, TAG[tag] + '.objectDescriptorID', word >> 6, start, 2);
+        MA.nodeField(node, TAG[tag] + '.URL_Flag', (word >> 5) & 1, start, 2);
+        var q = start + 2;
+        if (tag === 0x10) {
+          var inline = (word >> 4) & 1;
+          MA.nodeField(node, 'includeInlineProfileLevelFlag', inline, start, 2);
+          /* Real-world iods files (including every MP4RA conformance sample)
+           * always carry the five profile bytes even when the flag is clear,
+           * so accept them when the remainder still looks like descriptors. */
+          var useProfiles = inline === 1 || looksLikeDescriptors(br, q + 5, end);
+          if (useProfiles && q + 5 <= end) {
+            MA.nodeField(node, 'OD_profileLevel', data[q], q, 1);
+            MA.nodeField(node, 'scene_profileLevel', data[q + 1], q + 1, 1);
+            MA.nodeField(node, 'audio_profileLevel', data[q + 2], q + 2, 1);
+            MA.nodeField(node, 'video_profileLevel', data[q + 3], q + 3, 1);
+            MA.nodeField(node, 'graphics_profileLevel', data[q + 4], q + 4, 1);
+            q += 5;
+          }
+        }
+        if ((word >> 5) & 1 && q < end) {          // URL_Flag
+          var urlLen = data[q++];
+          MA.nodeField(node, 'URL', readUtf8(data, q, q + urlLen), q, urlLen);
+          q += urlLen;
+        }
+        p = q;
+        continue;
+      }
+      if (tag === 0x0e && start + 4 <= end) {
+        MA.nodeField(node, 'ES_ID_Inc.track_ID', br.u32at(start), start, 4);
+        p = end; continue;
+      }
+      if (tag === 0x0f && start + 2 <= end) {
+        MA.nodeField(node, 'ES_ID_Ref.track_ID', br.u16at(start), start, 2);
+        p = end; continue;
+      }
+      if (tag === 0x03 && start + 2 <= end) {
+        MA.nodeField(node, 'ES_Descriptor.ES_ID', br.u16at(start), start, 2);
+        p = start + 3; continue;                    // header, then nested descriptors
+      }
+      p = end;
+    }
+  }
+
+  function parseTenc(br, node, ps, pe, P) {
+    var f = readFull(br, ps, node);
+    var p = ps + 4;
+    MA.nodeField(node, 'reserved', br.u8at(p), p, 1); p += 1;
+    if (f.version === 0) {
+      MA.nodeField(node, 'reserved', br.u8at(p), p, 1); p += 1;
+    } else {
+      var cbs = br.u8at(p);
+      MA.nodeField(node, 'default_crypt_byte_block', cbs >> 4, p, 1);
+      MA.nodeField(node, 'default_skip_byte_block', cbs & 0xf, p, 1);
+      p += 1;
+    }
+    if (p + 2 > pe) return;
+    var isProtected = br.u8at(p);
+    var ivSize = br.u8at(p + 1);
+    MA.nodeField(node, 'default_isProtected', isProtected, p, 1);
+    MA.nodeField(node, 'default_Per_Sample_IV_Size', ivSize, p + 1, 1);
+    p += 2;
+    if (p + 16 <= pe) {
+      MA.nodeField(node, 'default_KID', hexBytes(br, p, 16), p, 16);
+      p += 16;
+    }
+    if (isProtected === 1 && ivSize === 0 && p < pe) {
+      var civ = br.u8at(p);
+      MA.nodeField(node, 'default_constant_IV_size', civ, p, 1);
+      if (p + 1 + civ <= pe) {
+        MA.nodeField(node, 'default_constant_IV', hexBytes(br, p + 1, civ), p + 1, civ);
+      }
+    }
+    P.cencIvSize = ivSize;                          // 0 → constant IV, no per-sample IV
+  }
+
+  function parseSenc(br, node, ps, pe, P) {
+    var f = readFull(br, ps, node);
+    var count = entryCount(br.u32at(ps + 4), ps, pe, 8, node, 'sample_count');
+    MA.nodeField(node, 'sample_count', count, ps + 4, 4);
+    var hasSub = (f.flags & 0x2) !== 0;
+    MA.nodeField(node, 'subsample_encryption', hasSub ? 'yes' : 'no', ps, 1);
+
+    var ivSize = P.cencIvSize;
+    if (ivSize == null) {
+      MA.nodeNote(node, 'No tenc box seen: IV size unknown, samples not decoded');
+      return;
+    }
+    var p = ps + 8;
+    for (var i = 0; i < count; i++) {
+      if (p + ivSize > pe) break;
+      if (i < MAX_FIELD_ROWS) {
+        MA.nodeField(node, 'sample[' + i + '].IV',
+                     ivSize ? hexBytes(br, p, ivSize) : '(constant IV)', p, ivSize);
+      }
+      p += ivSize;
+      if (!hasSub) continue;
+      if (p + 2 > pe) break;
+      var sub = br.u16at(p);
+      if (i < MAX_FIELD_ROWS) MA.nodeField(node, 'sample[' + i + '].subsample_count', sub, p, 2);
+      p += 2;
+      if (p + sub * 6 > pe) break;
+      if (i === 0) {
+        for (var j = 0; j < Math.min(sub, MAX_FIELD_ROWS); j++) {
+          MA.nodeField(node, 'subsample[' + j + '].clear_bytes', br.u16at(p + j * 6), p + j * 6, 2);
+          MA.nodeField(node, 'subsample[' + j + '].encrypted_bytes', br.u32at(p + j * 6 + 2), p + j * 6 + 2, 4);
+        }
+      }
+      p += sub * 6;
+    }
+    if (count > MAX_FIELD_ROWS) {
+      MA.nodeNote(node, 'Showing the first ' + MAX_FIELD_ROWS + ' of ' + count + ' samples');
+    }
+  }
+
+  function parseFtab(br, node, ps, pe) {
+    var count = entryCount(br.u16at(ps), ps, pe, 3, node, 'entry_count');
+    MA.nodeField(node, 'entry_count', count, ps, 2);
+    var p = ps + 2;
+    for (var i = 0; i < count && p + 3 <= pe; i++) {
+      var fontId = br.u16at(p);
+      var nameLen = br.u8at(p + 2);
+      if (p + 3 + nameLen > pe) break;
+      MA.nodeField(node, 'font[' + i + '].font_ID', fontId, p, 2);
+      MA.nodeField(node, 'font[' + i + '].font_name', readUtf8(br.u8, p + 3, p + 3 + nameLen), p + 3, nameLen);
+      p += 3 + nameLen;
+    }
+  }
+
+  function parseSegr(br, node, ps, pe) {
+    var groups = entryCount(br.u16at(ps), ps, pe, 2, node, 'num_session_groups');
+    MA.nodeField(node, 'num_session_groups', groups, ps, 2);
+    var p = ps + 2;
+    for (var i = 0; i < groups && p + 1 <= pe; i++) {
+      var ec = br.u8at(p);
+      MA.nodeField(node, 'group[' + i + '].entry_count', ec, p, 1);
+      p += 1;
+      var ids = [];
+      for (var g = 0; g < ec && p + 4 <= pe; g++, p += 4) ids.push(br.u32at(p));
+      if (ids.length) MA.nodeField(node, 'group[' + i + '].group_IDs', ids.join(', '), p - ids.length * 4, ids.length * 4);
+      if (p + 2 > pe) break;
+      var chans = br.u16at(p);
+      MA.nodeField(node, 'group[' + i + '].num_channels', chans, p, 2);
+      p += 2;
+      var tracks = [];
+      for (var c = 0; c < chans && p + 4 <= pe; c++, p += 4) tracks.push(br.u32at(p));
+      if (tracks.length) MA.nodeField(node, 'group[' + i + '].hint_track_IDs', tracks.join(', '), p - tracks.length * 4, tracks.length * 4);
+    }
+  }
+
+  function parseFpar(br, node, ps, pe) {
+    var f = readFull(br, ps, node);
+    var p = ps + 4;
+    var idSize = f.version === 0 ? 2 : 4;
+    if (p + idSize + 15 > pe) return;
+    MA.nodeField(node, 'item_ID', idSize === 2 ? br.u16at(p) : br.u32at(p), p, idSize); p += idSize;
+    MA.nodeField(node, 'packet_payload_size', br.u16at(p), p, 2); p += 2;
+    MA.nodeField(node, 'reserved', br.u8at(p), p, 1); p += 1;
+    MA.nodeField(node, 'FEC_encoding_ID', br.u8at(p), p, 1); p += 1;
+    MA.nodeField(node, 'FEC_instance_ID', br.u16at(p), p, 2); p += 2;
+    MA.nodeField(node, 'max_source_block_length', br.u16at(p), p, 2); p += 2;
+    MA.nodeField(node, 'encoding_symbol_length', br.u16at(p), p, 2); p += 2;
+    MA.nodeField(node, 'max_number_of_encoding_symbols', br.u16at(p), p, 2); p += 2;
+    var ssi = readCString(br.u8, p, pe);
+    MA.nodeField(node, 'scheme_specific_info', ssi || '(empty)', p, ssi.length + 1);
+    p += ssi.length + 1;
+    if (p + idSize > pe) return;
+    var entries = idSize === 2 ? br.u16at(p) : br.u32at(p);
+    MA.nodeField(node, 'entry_count', entries, p, idSize);
+    p += idSize;
+    for (var i = 0; i < entries && p + 6 <= pe; i++) {
+      MA.nodeField(node, 'entry[' + i + '].block_count', br.u16at(p), p, 2);
+      MA.nodeField(node, 'entry[' + i + '].block_size', br.u32at(p + 2), p + 2, 4);
+      p += 6;
+    }
+  }
+
+  function parseReservoir(br, node, ps, pe) {
+    var f = readFull(br, ps, node);
+    var idSize = f.version === 0 ? 2 : 4;
+    if (ps + 4 + idSize > pe) return;
+    var count = idSize === 2 ? br.u16at(ps + 4) : br.u32at(ps + 4);
+    MA.nodeField(node, 'entry_count', count, ps + 4, idSize);
+    var p = ps + 4 + idSize;
+    var stride = idSize + 4;
+    for (var i = 0; i < Math.min(count, MAX_FIELD_ROWS) && p + stride <= pe; i++, p += stride) {
+      MA.nodeField(node, 'entry[' + i + '].item_ID', idSize === 2 ? br.u16at(p) : br.u32at(p), p, idSize);
+      MA.nodeField(node, 'entry[' + i + '].symbol_count', br.u32at(p + idSize), p + idSize, 4);
+    }
+  }
+
+  function parseGitn(br, node, ps, pe) {
+    var count = entryCount(br.u16at(ps), ps, pe, 6, node, 'entry_count');
+    MA.nodeField(node, 'entry_count', count, ps, 2);
+    var p = ps + 2;
+    for (var i = 0; i < count && p + 4 <= pe; i++) {
+      MA.nodeField(node, 'entry[' + i + '].group_ID', br.u32at(p), p, 4);
+      p += 4;
+      var nm = readCString(br.u8, p, pe);
+      MA.nodeField(node, 'entry[' + i + '].group_name', nm || '(empty)', p, nm.length + 1);
+      p += nm.length + 1;
+    }
+  }
 
   function parseAvcC(br, node, ps, pe, tk, P) {
     var codec = MA.getCodec('h264');
@@ -2010,6 +2934,66 @@
     if (count > MAX_FIELD_ROWS) MA.nodeNote(node, '… ' + (count - MAX_FIELD_ROWS) + ' more references');
   }
 
+  function parseSsix(br, node, ps, pe) {
+    readFull(br, ps, node);
+    var count = br.u32at(ps + 4), p = ps + 8;
+    MA.nodeField(node, 'subsegment_count', count, ps + 4, 4);
+    for (var i = 0; i < count && p + 4 <= pe; i++) {
+      var rangeCount = br.u32at(p);
+      if (i < MAX_FIELD_ROWS) MA.nodeField(node, 'subsegment[' + i + '].range_count', rangeCount, p, 4);
+      p += 4;
+      for (var j = 0; j < rangeCount && p + 4 <= pe; j++) {
+        if (i < MAX_FIELD_ROWS && j < MAX_FIELD_ROWS) {
+          MA.nodeField(node, 'subsegment[' + i + '].range[' + j + '].level', br.u8at(p), p, 1);
+          MA.nodeField(node, 'subsegment[' + i + '].range[' + j + '].range_size', br.u32at(p) & 0xffffff, p, 4);
+        }
+        p += 4;
+      }
+    }
+  }
+
+  function parseTfra(br, node, ps, pe) {
+    var f = readFull(br, ps, node), p = ps + 4;
+    MA.nodeField(node, 'track_ID', br.u32at(p), p, 4); p += 4;
+    var sizes = br.u32at(p);
+    var trafSize = ((sizes >> 4) & 3) + 1;
+    var trunSize = ((sizes >> 2) & 3) + 1;
+    var sampleSize = (sizes & 3) + 1;
+    MA.nodeField(node, 'length_size_of_traf_num', trafSize, p, 4);
+    MA.nodeField(node, 'length_size_of_trun_num', trunSize, p, 4);
+    MA.nodeField(node, 'length_size_of_sample_num', sampleSize, p, 4);
+    p += 4;
+    var declared = br.u32at(p);
+    MA.nodeField(node, 'number_of_entries', declared, p, 4); p += 4;
+    var timeWidth = f.version === 1 ? 8 : 4;
+    var entryWidth = timeWidth * 2 + trafSize + trunSize + sampleSize;
+    var count = Math.min(declared, Math.floor((pe - p) / entryWidth));
+    if (count < declared) MA.nodeNote(node, 'Random-access table truncated: declared ' + declared + ', decoded ' + count + '.');
+
+    function readSized(offset, width) {
+      var value = 0;
+      for (var k = 0; k < width; k++) value = value * 256 + br.u8at(offset + k);
+      return value;
+    }
+
+    for (var i = 0; i < count; i++) {
+      var entryStart = p;
+      var time = timeWidth === 8 ? br.u64at(p) : br.u32at(p); p += timeWidth;
+      var moofOffset = timeWidth === 8 ? br.u64at(p) : br.u32at(p); p += timeWidth;
+      var traf = readSized(p, trafSize); p += trafSize;
+      var trun = readSized(p, trunSize); p += trunSize;
+      var sample = readSized(p, sampleSize); p += sampleSize;
+      if (i < MAX_FIELD_ROWS) {
+        MA.nodeField(node, 'entry[' + i + '].time', String(time), entryStart, timeWidth);
+        MA.nodeField(node, 'entry[' + i + '].moof_offset', String(moofOffset), entryStart + timeWidth, timeWidth);
+        MA.nodeField(node, 'entry[' + i + '].traf_number', traf, entryStart + timeWidth * 2, trafSize);
+        MA.nodeField(node, 'entry[' + i + '].trun_number', trun, entryStart + timeWidth * 2 + trafSize, trunSize);
+        MA.nodeField(node, 'entry[' + i + '].sample_number', sample, entryStart + timeWidth * 2 + trafSize + trunSize, sampleSize);
+      }
+    }
+    if (count > MAX_FIELD_ROWS) MA.nodeNote(node, '… ' + (count - MAX_FIELD_ROWS) + ' more entries');
+  }
+
   function parseIloc(br, node, ps, pe, P) {
     var f = readFull(br, ps, node);
     var data = br.u8;
@@ -2032,7 +3016,7 @@
       var itemId = f.version < 2 ? br.u16at(p) : br.u32at(p);
       p += f.version < 2 ? 2 : 4;
       var construction = 0;
-      if (f.version === 1 || f.version === 2) { construction = br.u16at(p); p += 2; }  // construction_method
+      if (f.version === 1 || f.version === 2) { construction = br.u16at(p) & 0xf; p += 2; }  // construction_method
       p += 2;                                              // data_reference_index
       var baseOffset = readSized(baseOffsetSize);
       var extentCount = br.u16at(p); p += 2;
@@ -2117,6 +3101,18 @@
       }
     }
     if (count > MAX_FIELD_ROWS) MA.nodeNote(node, '… ' + (count - MAX_FIELD_ROWS) + ' more entries');
+  }
+
+  function parseTrefChild(br, type, node, ps, pe) {
+    var ids = [];
+    for (var p = ps; p + 4 <= pe; p += 4) ids.push(br.u32at(p));
+    MA.nodeField(node, 'track_IDs', ids.join(', '), ps, ids.length * 4);
+    node.name = type + ' track reference';
+  }
+
+  function parseTrgrChild(br, node, ps, pe) {
+    readFull(br, ps, node);
+    MA.nodeField(node, 'track_group_id', br.u32at(ps + 4), ps + 4, 4);
   }
 
   /** A child of iref ('thmb', 'cdsc', …): from_item → to_item links. */
@@ -2233,7 +3229,7 @@
       bitrate: bitrate,
       streamSize: totalBytes || null,
       sampleCount: sampleCount,
-      language: mdhd.language || '',
+      language: tk.extendedLanguage || mdhd.language || '',
       handlerName: tk.hdlr ? tk.hdlr.name : '',
       fps: (kind === 'video' && durationSec > 0 && sampleCount) ? sampleCount / durationSec : null,
       extra: []
