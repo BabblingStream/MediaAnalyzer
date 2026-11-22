@@ -48,7 +48,7 @@
     'nav.hex': 'Hexadecimal',
 
     'welcome.title': 'Media File Analyzer',
-    'welcome.desc': 'Parse containers, tracks and codec syntax directly in your browser.\nVideo: MP4, MOV, MKV, WebM, Ogg, FLV, TS, ASF, 264 and more;\nAudio: AAC, FLAC, MP3, M4A, Ogg and more;\nImages: JPEG, PNG, GIF, WebP, BMP, APNG, HEIC, AVIF and more;\nCodecs: H26x, VPx, AV1, AV2, MPEG2, MPEG4, AAC, FLAC, AC3, MP4, Vorbis, Opus',
+    'welcome.desc': 'Parse containers, tracks and codec syntax directly in your browser.\nVideo: MP4, MOV, MKV, WebM, Ogg, FLV, TS, ASF, 264 and more;\nAudio: AAC, FLAC, MP3, M4A, Ogg and more;\nImages: JPEG, PNG, GIF, WebP, BMP, APNG, HEIC, AVIF and more;\nCodecs: H26x, VPx, AV1, AV2, MPEG2, MPEG4, AAC, FLAC, AC3, MP3, Vorbis, Opus',
     'welcome.drop': 'Drop a media file here',
     'welcome.or': 'or',
     'welcome.browse': 'Choose file',
@@ -172,7 +172,7 @@
     'nav.hex': '十六进制',
 
     'welcome.title': '媒体文件解析工具',
-    'welcome.desc': '在浏览器中直接解析容器、轨道与编解码语法。\n支持视频：MP4、MOV、MKV、Webm、Ogg、FLV、TS、asf、264等；\n支持音频：AAC、FLAC、MP3、M4A、Ogg等；\n支持图片：JPEG、PNG、GIF、Webp、BMP、APNG、HEIC、AVIF 等；\n支持Codec：H26x、VPx、AV1、AV2、MPEG2、MPEG4、AAC、FLAC、AC3、MP4、Vorbis、Opus',
+    'welcome.desc': '在浏览器中直接解析容器、轨道与编解码语法。\n支持视频：MP4、MOV、MKV、Webm、Ogg、FLV、TS、asf、264等；\n支持音频：AAC、FLAC、MP3、M4A、Ogg等；\n支持图片：JPEG、PNG、GIF、Webp、BMP、APNG、HEIC、AVIF 等；\n支持Codec：H26x、VPx、AV1、AV2、MPEG2、MPEG4、AAC、FLAC、AC3、MP3、Vorbis、Opus',
     'welcome.drop': '将媒体文件拖到此处',
     'welcome.or': '或',
     'welcome.browse': '选择文件',
@@ -296,7 +296,7 @@
     'nav.hex': 'Hexadécimal',
 
     'welcome.title': 'Analyseur de fichiers multimédias',
-    'welcome.desc': 'Analysez les conteneurs, les pistes et la syntaxe des codecs directement dans le navigateur.\nVidéo : MP4, MOV, MKV, WebM, Ogg, FLV, TS, ASF, 264 et plus ;\nAudio : AAC, FLAC, MP3, M4A, Ogg et plus ;\nImages : JPEG, PNG, GIF, WebP, BMP, APNG, HEIC, AVIF et plus ;\nCodecs : H26x, VPx, AV1, AV2, MPEG2, MPEG4, AAC, FLAC, AC3, MP4, Vorbis, Opus',
+    'welcome.desc': 'Analysez les conteneurs, les pistes et la syntaxe des codecs directement dans le navigateur.\nVidéo : MP4, MOV, MKV, WebM, Ogg, FLV, TS, ASF, 264 et plus ;\nAudio : AAC, FLAC, MP3, M4A, Ogg et plus ;\nImages : JPEG, PNG, GIF, WebP, BMP, APNG, HEIC, AVIF et plus ;\nCodecs : H26x, VPx, AV1, AV2, MPEG2, MPEG4, AAC, FLAC, AC3, MP3, Vorbis, Opus',
     'welcome.drop': 'Déposez un fichier multimédia ici',
     'welcome.or': 'ou',
     'welcome.browse': 'Choisir un fichier',
@@ -421,7 +421,7 @@
     'nav.hex': 'Hexadezimal',
 
     'welcome.title': 'Mediendatei-Analysator',
-    'welcome.desc': 'Container, Spuren und Codec-Syntax direkt im Browser analysieren.\nVideo: MP4, MOV, MKV, WebM, Ogg, FLV, TS, ASF, 264 und mehr;\nAudio: AAC, FLAC, MP3, M4A, Ogg und mehr;\nBilder: JPEG, PNG, GIF, WebP, BMP, APNG, HEIC, AVIF und mehr;\nCodecs: H26x, VPx, AV1, AV2, MPEG2, MPEG4, AAC, FLAC, AC3, MP4, Vorbis, Opus',
+    'welcome.desc': 'Container, Spuren und Codec-Syntax direkt im Browser analysieren.\nVideo: MP4, MOV, MKV, WebM, Ogg, FLV, TS, ASF, 264 und mehr;\nAudio: AAC, FLAC, MP3, M4A, Ogg und mehr;\nBilder: JPEG, PNG, GIF, WebP, BMP, APNG, HEIC, AVIF und mehr;\nCodecs: H26x, VPx, AV1, AV2, MPEG2, MPEG4, AAC, FLAC, AC3, MP3, Vorbis, Opus',
     'welcome.drop': 'Mediendatei hier ablegen',
     'welcome.or': 'oder',
     'welcome.browse': 'Datei auswählen',
@@ -545,7 +545,7 @@
     'nav.hex': 'Шестнадцатеричный вид',
 
     'welcome.title': 'Анализатор медиафайлов',
-    'welcome.desc': 'Разбирайте контейнеры, дорожки и синтаксис кодеков прямо в браузере.\nВидео: MP4, MOV, MKV, WebM, Ogg, FLV, TS, ASF, 264 и другие;\nАудио: AAC, FLAC, MP3, M4A, Ogg и другие;\nИзображения: JPEG, PNG, GIF, WebP, BMP, APNG, HEIC, AVIF и другие;\nКодеки: H26x, VPx, AV1, AV2, MPEG2, MPEG4, AAC, FLAC, AC3, MP4, Vorbis, Opus',
+    'welcome.desc': 'Разбирайте контейнеры, дорожки и синтаксис кодеков прямо в браузере.\nВидео: MP4, MOV, MKV, WebM, Ogg, FLV, TS, ASF, 264 и другие;\nАудио: AAC, FLAC, MP3, M4A, Ogg и другие;\nИзображения: JPEG, PNG, GIF, WebP, BMP, APNG, HEIC, AVIF и другие;\nКодеки: H26x, VPx, AV1, AV2, MPEG2, MPEG4, AAC, FLAC, AC3, MP3, Vorbis, Opus',
     'welcome.drop': 'Перетащите медиафайл сюда',
     'welcome.or': 'или',
     'welcome.browse': 'Выбрать файл',
@@ -669,7 +669,7 @@
     'nav.hex': 'Hexadecimal',
 
     'welcome.title': 'Analizador de archivos multimedia',
-    'welcome.desc': 'Analiza contenedores, pistas y sintaxis de códecs directamente en el navegador.\nVídeo: MP4, MOV, MKV, WebM, Ogg, FLV, TS, ASF, 264 y más;\nAudio: AAC, FLAC, MP3, M4A, Ogg y más;\nImágenes: JPEG, PNG, GIF, WebP, BMP, APNG, HEIC, AVIF y más;\nCódecs: H26x, VPx, AV1, AV2, MPEG2, MPEG4, AAC, FLAC, AC3, MP4, Vorbis, Opus',
+    'welcome.desc': 'Analiza contenedores, pistas y sintaxis de códecs directamente en el navegador.\nVídeo: MP4, MOV, MKV, WebM, Ogg, FLV, TS, ASF, 264 y más;\nAudio: AAC, FLAC, MP3, M4A, Ogg y más;\nImágenes: JPEG, PNG, GIF, WebP, BMP, APNG, HEIC, AVIF y más;\nCódecs: H26x, VPx, AV1, AV2, MPEG2, MPEG4, AAC, FLAC, AC3, MP3, Vorbis, Opus',
     'welcome.drop': 'Suelta un archivo multimedia aquí',
     'welcome.or': 'o',
     'welcome.browse': 'Elegir archivo',
@@ -794,7 +794,7 @@
     'nav.hex': '16진수',
 
     'welcome.title': '미디어 파일 분석기',
-    'welcome.desc': '브라우저에서 바로 컨테이너, 트랙, 코덱 구문을 분석합니다.\n비디오: MP4, MOV, MKV, WebM, Ogg, FLV, TS, ASF, 264 등;\n오디오: AAC, FLAC, MP3, M4A, Ogg 등;\n이미지: JPEG, PNG, GIF, WebP, BMP, APNG, HEIC, AVIF 등;\n코덱: H26x, VPx, AV1, AV2, MPEG2, MPEG4, AAC, FLAC, AC3, MP4, Vorbis, Opus',
+    'welcome.desc': '브라우저에서 바로 컨테이너, 트랙, 코덱 구문을 분석합니다.\n비디오: MP4, MOV, MKV, WebM, Ogg, FLV, TS, ASF, 264 등;\n오디오: AAC, FLAC, MP3, M4A, Ogg 등;\n이미지: JPEG, PNG, GIF, WebP, BMP, APNG, HEIC, AVIF 등;\n코덱: H26x, VPx, AV1, AV2, MPEG2, MPEG4, AAC, FLAC, AC3, MP3, Vorbis, Opus',
     'welcome.drop': '미디어 파일을 여기로 끌어다 놓으세요',
     'welcome.or': '또는',
     'welcome.browse': '파일 선택',
