@@ -317,8 +317,12 @@
       subProfile[i] = r.flag('sub_layer_profile_present_flag[' + i + ']');
       subLevel[i] = r.flag('sub_layer_level_present_flag[' + i + ']');
     }
-    // reserved_zero_2bits pads the (up to 8) sub-layer flag pairs.
-    for (i = maxSub; i < 8; i++) r.u('reserved_zero_2bits[' + i + ']', 2);
+    // reserved_zero_2bits only follows when at least one sub-layer is
+    // signalled; with maxNumSubLayersMinus1 == 0 the level_idc is already the
+    // last field of the structure.
+    if (maxSub > 0) {
+      for (i = maxSub; i < 8; i++) r.u('reserved_zero_2bits[' + i + ']', 2);
+    }
     for (i = 0; i < maxSub; i++) {
       if (subProfile[i]) {
         r.cond('sub_layer_profile_present_flag[ ' + i + ' ]');
@@ -1643,7 +1647,7 @@
     ];
     var i;
     for (i = 0; i < names.length; i++) {
-      rows.push(synRow(names[i][0], 'u(1)', 1, names[i][1], names[i][2], offset, 1));
+      rows.push(synRow(names[i][0], 'u(1)', 1, b(names[i][1]), names[i][2], offset, 1));
     }
     if (idc === 5 || idc === 9 || idc === 10 || idc === 11) {
       rows.push(synRow('general_max_14bit_constraint_flag', 'u(1)', 1, b(13),
@@ -1723,7 +1727,7 @@
       var nalType = r.u('NAL_unit_type', 6);
       r.note(nalTypeName(nalType));
       var numNalus = r.u('numNalus', 16);
-      var nalCount = safeCount(numNalus, Math.floor((end - r.bytePos()) / 3), 3);
+      var nalCount = safeCount(numNalus, end - r.bytePos(), 3);
       nalCount = Math.min(nalCount, 64);
       for (var i = 0; i < nalCount; i++) {
         var len = r.u('nalUnitLength[' + i + ']', 16);
@@ -1732,9 +1736,11 @@
         var payload = br.u8.subarray(dataStart, dataStart + len);
         out.sets.push({ type: nalType, data: payload, offset: dataStart });
         var sub = null;
-        if (nalType === 33) sub = parseSPS(unescapeRbsp(payload, 0, payload.length), dataStart);
-        else if (nalType === 34) sub = parsePPS(unescapeRbsp(payload, 0, payload.length), dataStart);
-        else if (nalType === 32) sub = parseVPS(unescapeRbsp(payload, 0, payload.length), dataStart);
+        // The 2-byte nal_unit_header() precedes the RBSP in every parameter set.
+        var rbsp = payload.length > 2 ? unescapeRbsp(payload, 2, payload.length) : null;
+        if (nalType === 33 && rbsp) sub = parseSPS(rbsp, dataStart + 2);
+        else if (nalType === 34 && rbsp) sub = parsePPS(rbsp, dataStart + 2);
+        else if (nalType === 32 && rbsp) sub = parseVPS(rbsp, dataStart + 2);
         if (sub) {
           if (nalType === 33) {
             out.info = Object.assign(out.info, sub.info);
@@ -1809,17 +1815,19 @@
     if (!cfg) return ctx;
     (cfg.sets || []).forEach(function (s) {
       try {
-        var raw = unescapeRbsp(s.data, 0, s.data.length);
+        // Parameter-set NAL units start with the 2-byte nal_unit_header().
+        var raw = s.data.length > 2 ? unescapeRbsp(s.data, 2, s.data.length) : null;
+        if (!raw) return;
         if (s.type === 32) {
-          var v = parseVPS(raw, s.offset);
+          var v = parseVPS(raw, s.offset + 2);
           ctx.vpsById[v.info.vpsId] = v.info;
           if (!ctx.vps) ctx.vps = v.info;
         } else if (s.type === 33) {
-          var sp = parseSPS(raw, s.offset);
+          var sp = parseSPS(raw, s.offset + 2);
           ctx.spsById[sp.info.spsId] = sp.info;
           if (!ctx.sps) ctx.sps = sp.info;
         } else if (s.type === 34) {
-          var p = parsePPS(raw, s.offset);
+          var p = parsePPS(raw, s.offset + 2);
           ctx.ppsById[p.info.ppsId] = p.info;
           if (!ctx.pps) ctx.pps = p.info;
         }

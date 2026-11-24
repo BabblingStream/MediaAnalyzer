@@ -119,6 +119,9 @@
     infe: 'Item Information Entry', iprp: 'Item Properties Box',
     ipco: 'Item Property Container', ipma: 'Item Property Association',
     ispe: 'Image Spatial Extents', irot: 'Image Rotation', pixi: 'Pixel Information',
+    imir: 'Image Mirror', auxC: 'Auxiliary Type Property',
+    tols: 'Target Output Layer Set Property', oinf: 'Operating Points Information Property',
+    lsel: 'Layer Selection Property', lhvC: 'Layered HEVC Decoder Configuration Box',
     iref: 'Item Reference Box', idat: 'Item Data Box', grpl: 'Group List Box',
     thmb: 'Thumbnail Reference', thum: 'Thumbnail Reference (deprecated)',
     cdsc: 'Describes Reference', auxl: 'Auxiliary Image Reference',
@@ -1353,6 +1356,31 @@
         P.lastIrot = angle;
         return true;
       }
+      case 'imir': {
+        MA.nodeField(node, 'reserved', data[ps] >> 1, ps, 1);
+        var imirAxis = data[ps] & 1;
+        MA.nodeField(node, 'axis', imirAxis, ps, 1);
+        MA.nodeNote(node, imirAxis ? 'horizontal axis (top-bottom mirror)'
+                                   : 'vertical axis (left-right mirror)');
+        return true;
+      }
+      case 'auxC': {
+        readFull(br, ps, node);
+        var auxType = readCString(data, ps + 4, pe);
+        MA.nodeField(node, 'aux_type', auxType || '(empty)', ps + 4, auxType.length + 1);
+        var auxNext = ps + 5 + auxType.length;
+        if (auxNext < pe) {
+          var auxSub = readCString(data, auxNext, pe);
+          MA.nodeField(node, 'aux_subtype', auxSub || '(empty)', auxNext, pe - auxNext);
+        }
+        return true;
+      }
+      case 'tols': {
+        readFull(br, ps, node);
+        MA.nodeField(node, 'target_ols_index', br.u16at(ps + 4), ps + 4, 2);
+        return true;
+      }
+      case 'lhvC': parseLhvC(br, node, ps, pe); return true;
       case 'ipma': parseIpma(br, node, ps, pe, P); return true;
       case 'idat': {
         P.idatOffset = ps;
@@ -2305,6 +2333,42 @@
       if (p > end) return false;
     }
     return true;
+  }
+
+  /**
+   * L-HEVCDecoderConfigurationRecord ('lhvC', ISO/IEC 14496-15 §8.3.3.3):
+   * a reduced hvcC header followed by the same parameter-set array layout.
+   */
+  function parseLhvC(br, node, ps, pe) {
+    var data = br.u8;
+    var p = ps;
+    if (p + 6 > pe) return;
+    MA.nodeField(node, 'configurationVersion', data[p], p, 1); p += 1;
+    var seg = br.u16at(p);
+    MA.nodeField(node, 'reserved', seg >> 12, p, 2);
+    MA.nodeField(node, 'min_spatial_segmentation_idc', seg & 0x0fff, p, 2); p += 2;
+    MA.nodeField(node, 'reserved', data[p] >> 2, p, 1);
+    MA.nodeField(node, 'parallelismType', data[p] & 3, p, 1); p += 1;
+    MA.nodeField(node, 'reserved', data[p] >> 2, p, 1);
+    MA.nodeField(node, 'nal_unit_size', (data[p] & 3) + 1, p, 1); p += 1;
+    var numArrays = data[p];
+    MA.nodeField(node, 'numOfArrays', numArrays, p, 1); p += 1;
+    for (var i = 0; i < numArrays && p + 3 <= pe; i++) {
+      var head = data[p];
+      MA.nodeField(node, 'array[' + i + '].array_completeness', head >> 7, p, 1);
+      MA.nodeField(node, 'array[' + i + '].NAL_unit_type', head & 0x3f, p, 1);
+      p += 1;
+      var count = br.u16at(p);
+      MA.nodeField(node, 'array[' + i + '].numNalus', count, p, 2);
+      p += 2;
+      for (var j = 0; j < count && p + 2 <= pe; j++) {
+        var len = br.u16at(p);
+        MA.nodeField(node, 'array[' + i + '].nalUnitLength[' + j + ']', len, p, 2);
+        p += 2;
+        if (p + len > pe) return;
+        p += len;
+      }
+    }
   }
 
   function parseIods(br, node, ps, pe) {
