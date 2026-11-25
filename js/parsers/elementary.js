@@ -30,6 +30,9 @@
   var MAX_IVF_NODES = 20000;    // structure nodes for IVF frames
   var MAX_FRAMES = 60000;
 
+  /** chroma_format_idc → readable subsampling (H.264/H.265/H.266 share it). */
+  var CHROMA_FORMATS = ['monochrome', '4:2:0', '4:2:2', '4:4:4'];
+
   function msg(e) { return String((e && e.message) || e); }
 
   /* ---------------------------------------------------------------- tables */
@@ -329,7 +332,8 @@
       fps: fps,
       sampleRate: null,
       channels: null,
-      bitDepth: null,
+      bitDepth: info.bitDepthLuma != null ? info.bitDepthLuma
+              : (info.bitDepth != null ? info.bitDepth : null),
       durationSec: durationSec,
       bitrate: (durationSec && durationSec > 0) ? Math.round(bytes * 8 / durationSec) : null,
       sampleCount: sampleCount,
@@ -348,7 +352,38 @@
         'carries no timestamps' });
     }
     if (info.chromaFormat != null) {
-      track.extra.push({ label: 'Chroma format', value: String(info.chromaFormat) });
+      track.extra.push({ label: 'Chroma format',
+        value: CHROMA_FORMATS[info.chromaFormat] || String(info.chromaFormat) });
+    }
+    if (info.bitDepthLuma != null) {
+      track.extra.push({ label: 'Bit depth', value: info.bitDepthLuma + '-bit luma, ' +
+        (info.bitDepthChroma != null ? info.bitDepthChroma : info.bitDepthLuma) + '-bit chroma' });
+    }
+    if (info.constraintFlags) {
+      var cf = info.constraintFlags;
+      var scan = (cf.progressive && cf.frameOnly) ? 'Progressive'
+               : (cf.interlaced && !cf.progressive) ? 'Interlaced' : '';
+      if (scan) track.extra.push({ label: 'Scan type', value: scan });
+    }
+    if (info.generalTierFlag != null) {
+      track.extra.push({ label: 'Tier', value: info.generalTierFlag ? 'High' : 'Main' });
+    }
+    if (info.sar) {
+      track.extra.push({ label: 'Pixel aspect ratio', value: info.sar });
+      var sarPair = /^(\d+):(\d+)/.exec(info.sar);
+      if (sarPair && track.width && track.height) {
+        var dar = (track.width / track.height) * (parseInt(sarPair[1], 10) / parseInt(sarPair[2], 10));
+        track.extra.push({ label: 'Display aspect ratio', value: dar.toFixed(3) });
+      }
+    }
+    if (info.fullRange != null) {
+      track.extra.push({ label: 'Colour range', value: info.fullRange ? 'Full' : 'Limited' });
+    }
+    if (info.encoder) {
+      track.extra.push({ label: 'Encoder', value: info.encoder.library });
+      if (info.encoder.settings) {
+        track.extra.push({ label: 'Encoder settings', value: info.encoder.settings });
+      }
     }
     if (firstVps) track.extra.push({ label: 'VPS present', value: 'yes' });
     if (info.hdr && MA.hdrSEI) {

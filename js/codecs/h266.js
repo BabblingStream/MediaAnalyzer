@@ -133,7 +133,7 @@
   /* ------------------------------------------------------------ VPS / SPS */
 
   function parseVPS(rbsp, base) {
-    var r = new SR(rbsp, { base: base || 0 });
+    var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = {};
     try {
       info.vpsId = r.u('vps_video_parameter_set_id', 4);
@@ -202,7 +202,7 @@
   }
 
   function parseSPS(rbsp, base) {
-    var r = new SR(rbsp, { base: base || 0 });
+    var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = {};
     try {
       var spsId = r.u('sps_seq_parameter_set_id', 4);
@@ -390,7 +390,7 @@
   /* ------------------------------------------------------------------ PPS */
 
   function parsePPS(rbsp, base) {
-    var r = new SR(rbsp, { base: base || 0 });
+    var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = {};
     try {
       var ppsId = r.u('pps_pic_parameter_set_id', 6);
@@ -439,7 +439,7 @@
   /* -------------------------------------------------- picture header / APS */
 
   function parsePictureHeader(rbsp, base) {
-    var r = new SR(rbsp, { base: base || 0 });
+    var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = {};
     try {
       r.ue('ph_gdr_or_irap_pic_flag');
@@ -459,7 +459,7 @@
   }
 
   function parseAPS(rbsp, base) {
-    var r = new SR(rbsp, { base: base || 0 });
+    var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = {};
     try {
       var apsId = r.u('aps_params_type', 3);
@@ -529,7 +529,7 @@
         if (text) rows.push({ name: 'user_data_payload_byte[]', syntax: '', bits: (size - 16) * 8,
                               value: text.slice(0, 200), note: '', offset: (base || 0) + start + 16, depth: 0 });
       } else if (type === 1) {
-        var r = new SR(data, { offset: start, length: size, base: base || 0 });
+        var r = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
         r.u('pic_struct', 4);
         r.u('source_scan_type', 2);
         r.flag('duplicate_flag');
@@ -542,12 +542,12 @@
         rows = hh.rows;
         if (hh.hdr && Object.keys(hh.hdr).length) info.hdr = hh.hdr;
       } else if (type === 132) {
-        var r4 = new SR(data, { offset: start, length: size, base: base || 0 });
+        var r4 = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
         r4.u('hash_type', 8);
         r4.note(['md5 (16 bytes)', 'crc (2 bytes)', 'checksum (4 bytes)'][r4.rows[0].value] || 'reserved');
         rows = r4.rows;
       } else if (type === 129) {
-        var r5 = new SR(data, { offset: start, length: size, base: base || 0 });
+        var r5 = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
         r5.flag('aps_params_type_present_flag');
         rows = r5.rows;
       }
@@ -738,7 +738,7 @@
       tables.push(syn('sei_rbsp()', 'NAL unit type ' + type + ' — ' + nalTypeName(type), headerRows));
       tables = tables.concat(sei.tables);
     } else if (type === 20) {
-      var r = new SR(rbsp, { base: base });
+      var r = new SR(rbsp, { base: base, epb: false });
       r.u('aud_irap_or_gdr_flag', 1);
       r.u('aud_pic_type', 3);
       info.kind = 'aud';

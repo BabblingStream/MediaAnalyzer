@@ -242,7 +242,7 @@
    * @param {number} base      absolute file offset of rbsp[0] (for hex linking)
    */
   function parseSPS(rbsp, base) {
-    var r = new SR(rbsp, { base: base || 0 });
+    var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = {};
     try {
       var profileIdc = r.u('profile_idc', 8);
@@ -369,7 +369,7 @@
    * ====================================================================*/
 
   function parsePPS(rbsp, base) {
-    var r = new SR(rbsp, { base: base || 0 });
+    var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = {};
     try {
       info.ppsId = r.ue('pic_parameter_set_id');
@@ -455,7 +455,7 @@
    * ====================================================================*/
 
   function parseSliceHeader(rbsp, nal, sps, pps, base) {
-    var r = new SR(rbsp, { base: base || 0 });
+    var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = { nalType: nal.type, nalRefIdc: nal.refIdc };
     var idr = nal.type === 5;
     sps = sps || {}; pps = pps || {};
@@ -636,7 +636,7 @@
       // SEI is a sequence of {payloadType, payloadSize, payload} triples.
       // Walk the raw bytes: types and sizes are 0xFF-continued varints.
       var p = 0, guard = 0;
-      var r = new SR(rbsp, { base: base || 0 });
+      var r = new SR(rbsp, { base: base || 0, epb: false });
       while (p < rbsp.length - 1 && guard++ < 64) {
         var typeStart = p;
         var payloadType = 0;
@@ -794,7 +794,7 @@
         rows.concat([{ name: '', syntax: '', bits: '', value: '', note: '', offset: base, depth: 0 }])));
       tables = tables.concat(sei.tables);
     } else if (type === 9) {
-      var r = new SR(rbsp, { base: base });
+      var r = new SR(rbsp, { base: base, epb: false });
       r.u('primary_pic_type', 3);
       r.note(['I', 'I,P', 'I,P,B', 'SI', 'SI,SP', 'I,SI', 'all', 'reserved'][r.rows[0].value] || '');
       r.trailing('rbsp_trailing_bits()');
@@ -1011,7 +1011,7 @@
       } else if (type === 1 || type === 5) {
         var active = null;
         try {
-          var probe = new MA.BitReader(unescapeRbsp(data, u.start + 1, u.end), 0, null, true);
+          var probe = new MA.BitReader(unescapeRbsp(data, u.start + 1, u.end), 0, null, false);
           probe.ue(); probe.ue();
           active = ctx.ppsById[probe.ue()];
         } catch (e) { active = null; }

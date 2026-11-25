@@ -656,7 +656,7 @@
    * ====================================================================*/
 
   function parseVPS(rbsp, base) {
-    var r = new SR(rbsp, { base: base || 0 });
+    var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = {};
     try {
       info.vpsId = r.u('vps_video_parameter_set_id', 4);
@@ -727,7 +727,7 @@
    * ====================================================================*/
 
   function parseSPS(rbsp, base) {
-    var r = new SR(rbsp, { base: base || 0 });
+    var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = { deltaPocs: [] };
     try {
       info.vpsId = r.u('sps_video_parameter_set_id', 4);
@@ -892,7 +892,7 @@
    * ====================================================================*/
 
   function parsePPS(rbsp, base) {
-    var r = new SR(rbsp, { base: base || 0 });
+    var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = {};
     try {
       info.ppsId = r.ue('pps_pic_parameter_set_id');
@@ -1087,7 +1087,7 @@
    * @param {object} sps / pps active parameter sets (from the context)
    */
   function parseSliceSegmentHeader(rbsp, nal, sps, pps, base) {
-    var r = new SR(rbsp, { base: base || 0 });
+    var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = { nalType: nal.type, sliceType: '?' };
     var ir = isIRAP(nal.type);
     var idr = isIDR(nal.type);
@@ -1383,6 +1383,29 @@
     return { tables: tables, info: info };
   }
 
+  /**
+   * user_data_unregistered text (x265, libavcodec, …) →
+   * { library, settings }. x265 writes
+   *   "x265 (build N) - <version>:<platform> - H.265/HEVC codec - Copyright … - options: k=v k=v …"
+   * so the library is the leading " - " segments minus the build tag, the
+   * boilerplate and the option dump, and the settings are the options joined
+   * the way MediaInfo prints them.
+   */
+  function parseEncoderText(text) {
+    var optAt = text.indexOf('options:');
+    var head = optAt >= 0 ? text.slice(0, optAt) : text;
+    var settings = optAt >= 0 ? text.slice(optAt + 8).trim().replace(/\s+/g, ' / ') : '';
+    var parts = head.split(' - '), lib = [];
+    for (var i = 0; i < parts.length; i++) {
+      var seg = parts[i].trim();
+      if (!seg) continue;
+      if (/codec|copyright|https?:|www\./i.test(seg)) continue;
+      lib.push(seg.replace(/\s*\(build [^)]*\)/i, ''));
+    }
+    if (!lib.length) return null;
+    return { library: lib.join(' - '), settings: settings };
+  }
+
   /** Structured decode for the SEI payload types that carry real information. */
   function decodeSEIPayload(data, start, size, type, base) {
     var rows = [], info = {};
@@ -1400,6 +1423,8 @@
         rows.push(synRow('user_data_payload_byte[]', '', (size - 16) * 8, text.slice(0, 200), '',
                          (base || 0) + start + 16));
         info.userData = text;
+        var enc = parseEncoderText(text);
+        if (enc) info.encoder = enc;
       } else if (type === 6) {                            // recovery_point
         r = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
         var cnt = r.ue('recovery_poc_cnt');
@@ -1596,7 +1621,7 @@
         'NAL unit type ' + type + ' — ' + nalTypeName(type), rows));
       tables = tables.concat(sei.tables);
     } else if (type === 35) {
-      var ra = new SR(rbsp, { base: base });
+      var ra = new SR(rbsp, { base: base, epb: false });
       var pt = ra.u('pic_type', 3);
       ra.note(['I only', 'I, P', 'I, P, B'][pt] || 'reserved');
       ra.trailing('rbsp_trailing_bits()');
@@ -1604,7 +1629,7 @@
       tables.push(synSection('access_unit_delimiter_rbsp()',
         'NAL unit type 35 — picture boundary', rows.concat(ra.rows)));
     } else if (type === 36 || type === 37) {
-      var re = new SR(rbsp, { base: base });
+      var re = new SR(rbsp, { base: base, epb: false });
       re.trailing('rbsp_trailing_bits()');
       info.kind = type === 36 ? 'eos' : 'eob';
       tables.push(synSection(type === 36 ? 'end_of_seq_rbsp()' : 'end_of_bitstream_rbsp()',
@@ -1926,7 +1951,8 @@
           profile: sps.info.profile, level: sps.info.level,
           fps: sps.info.fps, chromaFormat: sps.info.chromaFormatIdc,
           bitDepthLuma: sps.info.bitDepthLuma, bitDepthChroma: sps.info.bitDepthChroma,
-          colour: sps.info.colour
+          colour: sps.info.colour, sar: sps.info.sar, fullRange: sps.info.fullRange,
+          generalTierFlag: sps.info.generalTierFlag, constraintFlags: sps.info.constraintFlags
         });
       } else if (type === 34) {
         var pps = parsePPS(unescapeRbsp(data, u.start + 2, u.end), u.start + 2);
@@ -1937,7 +1963,7 @@
         // Resolve the PPS the slice names before parsing it.
         var active = null;
         try {
-          var probe = new MA.BitReader(unescapeRbsp(data, u.start + 2, u.end), 0, null, true);
+          var probe = new MA.BitReader(unescapeRbsp(data, u.start + 2, u.end), 0, null, false);
           probe.bit();                       // first_slice_segment_in_pic_flag
           if (isIRAP(type)) probe.bit();     // no_output_of_prior_pics_flag
           active = ctx.ppsById[probe.ue()];
@@ -1972,6 +1998,7 @@
         seiCount++;
         var sei = parseSEI(unescapeRbsp(data, u.start + 2, u.end), u.start + 2);
         if (sei.info && sei.info.hdr) info.hdr = MA.hdrSEI.merge(info.hdr, sei.info.hdr);
+        if (sei.info && sei.info.encoder && !info.encoder) info.encoder = sei.info.encoder;
         frames.push({
           index: frames.length, type: 'SEI', keyframe: false, codec: 'h265',
           offset: u.sc, size: u.len, nalType: type, nalName: nalTypeName(type),
