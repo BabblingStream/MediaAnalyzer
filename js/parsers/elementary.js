@@ -359,11 +359,25 @@
       track.extra.push({ label: 'Bit depth', value: info.bitDepthLuma + '-bit luma, ' +
         (info.bitDepthChroma != null ? info.bitDepthChroma : info.bitDepthLuma) + '-bit chroma' });
     }
+    var scan = '';
     if (info.constraintFlags) {
       var cf = info.constraintFlags;
-      var scan = (cf.progressive && cf.frameOnly) ? 'Progressive'
-               : (cf.interlaced && !cf.progressive) ? 'Interlaced' : '';
-      if (scan) track.extra.push({ label: 'Scan type', value: scan });
+      scan = (cf.progressive && cf.frameOnly) ? 'Progressive'
+           : (cf.interlaced && !cf.progressive) ? 'Interlaced' : '';
+    } else if (info.frameMbsOnlyFlag != null) {
+      scan = info.frameMbsOnlyFlag ? 'Progressive' : 'Interlaced (field coded)';
+    }
+    if (scan) track.extra.push({ label: 'Scan type', value: scan });
+    if (info.maxNumRefFrames != null) {
+      track.extra.push({ label: 'Ref frames', value: String(info.maxNumRefFrames) });
+    }
+    if (info.entropyCodingModeFlag != null) {
+      track.extra.push({ label: 'Entropy coding',
+        value: info.entropyCodingModeFlag ? 'CABAC' : 'CAVLC' });
+    }
+    if (info.codedHeight && track.height && info.codedHeight > track.height) {
+      track.extra.push({ label: 'Cropping', value: 'coded ' + track.width + ' × ' + info.codedHeight +
+        ', cropped to ' + track.width + ' × ' + track.height });
     }
     if (info.generalTierFlag != null) {
       track.extra.push({ label: 'Tier', value: info.generalTierFlag ? 'High' : 'Main' });

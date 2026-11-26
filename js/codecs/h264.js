@@ -680,6 +680,28 @@
     return { tables: tables, info: info };
   }
 
+  /**
+   * user_data_unregistered text (x264, libavcodec, …) → { library, settings }.
+   * x264 writes
+   *   "x264 - core 165 r3223 0480cb0 - H.264/MPEG-4 AVC codec - Copyleft … - http://… - options: k=v …"
+   * so the library is the leading " - " segments (vendor + version) and the
+   * settings are the option dump.
+   */
+  function parseEncoderText(text) {
+    var optAt = text.indexOf('options:');
+    var head = optAt >= 0 ? text.slice(0, optAt) : text;
+    var settings = optAt >= 0 ? text.slice(optAt + 8).trim().replace(/\s+/g, ' / ') : '';
+    var parts = head.split(' - '), lib = [];
+    for (var i = 0; i < parts.length && lib.length < 2; i++) {
+      var seg = parts[i].trim();
+      if (!seg) continue;
+      if (/codec|copyright|copyleft|https?:|www\./i.test(seg)) continue;
+      lib.push(seg.replace(/\s*\(build [^)]*\)/i, ''));
+    }
+    if (!lib.length) return null;
+    return { library: lib.join(' - '), settings: settings };
+  }
+
   /** Structured decode for the SEI payload types that carry real information. */
   function decodeSEIPayload(data, start, size, type, base) {
     var rows = [], info = {};
@@ -696,15 +718,17 @@
         rows.push({ name: 'user_data_payload_byte[]', syntax: '', bits: (size - 16) * 8,
                     value: text.slice(0, 200), note: '', offset: (base || 0) + start + 16, depth: 0 });
         info.userData = text;
+        var enc = parseEncoderText(text);
+        if (enc) info.encoder = enc;
       } else if (type === 6) {                            // recovery_point
-        var r = new SR(data, { offset: start, length: size, base: base || 0 });
+        var r = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
         var frameCnt = r.ue('recovery_frame_cnt');
         r.flag('exact_match_flag');
         r.flag('broken_link_flag');
         r.u('changing_slice_group_idc', 2);
         rows = r.rows; info.recoveryFrameCnt = frameCnt;
       } else if (type === 1) {                            // pic_timing
-        var r2 = new SR(data, { offset: start, length: size, base: base || 0 });
+        var r2 = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
         r2.u('pic_struct', 4);
         r2.u('source_scan_type', 2);
         r2.flag('duplicate_flag');
@@ -721,7 +745,7 @@
           info.masteringLuminance = { max: h.hdr.mastering.maxLum, min: h.hdr.mastering.minLum };
         }
       } else if (type === 47) {                           // depth_representation_info
-        var r5 = new SR(data, { offset: start, length: size, base: base || 0 });
+        var r5 = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
         r5.flag('all_views_equal_flag');
         r5.ue('depth_max_value_minus1');
         r5.flag('depth_sampling_info_present_flag');
@@ -1001,11 +1025,17 @@
           width: sps.info.width, height: sps.info.height,
           profile: sps.info.profile, level: sps.info.level,
           fps: sps.info.fps, chromaFormat: sps.info.chromaFormatIdc,
-          colour: sps.info.colour
+          colour: sps.info.colour, sar: sps.info.sar, fullRange: sps.info.fullRange,
+          bitDepthLuma: sps.info.bitDepthLuma, bitDepthChroma: sps.info.bitDepthChroma,
+          frameMbsOnlyFlag: sps.info.frameMbsOnlyFlag, codedHeight: sps.info.codedHeight,
+          maxNumRefFrames: sps.info.maxNumRefFrames
         });
       } else if (type === 8) {
         var pps = parsePPS(unescapeRbsp(data, u.start + 1, u.end), u.start + 1);
         if (pps.info) { ctx.pps = pps.info; ctx.ppsById[pps.info.ppsId] = pps.info; }
+        if (pps.info && pps.info.entropyCodingModeFlag != null) {
+          info.entropyCodingModeFlag = pps.info.entropyCodingModeFlag;
+        }
         tables.push(synSection('PPS[' + i + '] pic_parameter_set_rbsp()',
           '@ ' + MA.hex(u.sc, 8), pps.rows));
       } else if (type === 1 || type === 5) {
@@ -1040,6 +1070,7 @@
         seiCount++;
         var sei = parseSEI(unescapeRbsp(data, u.start + 1, u.end), u.start + 1);
         if (sei.info && sei.info.hdr) info.hdr = MA.hdrSEI.merge(info.hdr, sei.info.hdr);
+        if (sei.info && sei.info.encoder && !info.encoder) info.encoder = sei.info.encoder;
         frames.push({
           index: frames.length, type: 'SEI', keyframe: false, codec: 'h264',
           offset: u.sc, size: u.len, nalType: 6,
