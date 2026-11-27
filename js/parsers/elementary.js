@@ -359,12 +359,12 @@
       track.extra.push({ label: 'Bit depth', value: info.bitDepthLuma + '-bit luma, ' +
         (info.bitDepthChroma != null ? info.bitDepthChroma : info.bitDepthLuma) + '-bit chroma' });
     }
-    var scan = '';
-    if (info.constraintFlags) {
+    var scan = info.scanType || '';
+    if (!scan && info.constraintFlags) {
       var cf = info.constraintFlags;
       scan = (cf.progressive && cf.frameOnly) ? 'Progressive'
            : (cf.interlaced && !cf.progressive) ? 'Interlaced' : '';
-    } else if (info.frameMbsOnlyFlag != null) {
+    } else if (!scan && info.frameMbsOnlyFlag != null) {
       scan = info.frameMbsOnlyFlag ? 'Progressive' : 'Interlaced (field coded)';
     }
     if (scan) track.extra.push({ label: 'Scan type', value: scan });

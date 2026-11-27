@@ -2682,6 +2682,13 @@
       if (cfg.info && cfg.info.width > 0 && cfg.info.height > 0) Object.assign(tk.config, {
         width: cfg.info.width, height: cfg.info.height
       });
+      if (cfg.info) Object.assign(tk.config, {
+        profile: cfg.info.profile || tk.config.profile,
+        level: cfg.info.level || tk.config.level,
+        bitDepth: cfg.info.bitDepth || cfg.info.bitDepthLuma || tk.config.bitDepth,
+        chromaFormat: cfg.info.chromaFormatIdc,
+        sar: cfg.info.sar, fullRange: cfg.info.fullRange
+      });
     }
   }
 
