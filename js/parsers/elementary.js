@@ -58,9 +58,9 @@
 
   /* H.266 Table 5 — note that 12..16 are OPI/DCI/VPS/SPS/PPS, not the SEI codes. */
   var VVC_NAL = {
-    0: 'TRAIL', 1: 'STSA', 2: 'RADL', 3: 'RASL', 4: 'IDR_W_RADL', 5: 'IDR_N_LP',
-    6: 'CRA', 7: 'GDR', 8: 'RSV_IRAP_VCL_8', 9: 'RSV_IRAP_VCL_9',
-    10: 'RSV_IRAP_VCL_10', 11: 'RSV_IRAP_VCL_11',
+    0: 'TRAIL', 1: 'STSA', 2: 'RADL', 3: 'RASL',
+    4: 'RSV_VCL_4', 5: 'RSV_VCL_5', 6: 'RSV_VCL_6',
+    7: 'IDR_W_RADL', 8: 'IDR_N_LP', 9: 'CRA', 10: 'GDR', 11: 'RSV_IRAP_11',
     12: 'OPI', 13: 'DCI', 14: 'VPS', 15: 'SPS', 16: 'PPS',
     17: 'PREFIX_APS', 18: 'SUFFIX_APS', 19: 'PH', 20: 'AUD', 21: 'EOS', 22: 'EOB',
     23: 'PREFIX_SEI', 24: 'SUFFIX_SEI', 25: 'FD'
@@ -273,9 +273,13 @@
     }
 
     /* ---- header frames: the first parameter sets carry their syntax eagerly ---- */
-    if (firstVps) frames.push(headerFrame(data, firstVps, mod, codecId, ctxKey, 'VPS'));
-    if (firstSps) frames.push(headerFrame(data, firstSps, mod, codecId, ctxKey, 'SPS'));
-    if (firstPps) frames.push(headerFrame(data, firstPps, mod, codecId, ctxKey, 'PPS'));
+    /* H.266 lists every NAL (parameter sets included) in analyzed.frames, so the
+       eager header frames would duplicate those entries. */
+    if (codecId !== 'h266') {
+      if (firstVps) frames.push(headerFrame(data, firstVps, mod, codecId, ctxKey, 'VPS'));
+      if (firstSps) frames.push(headerFrame(data, firstSps, mod, codecId, ctxKey, 'SPS'));
+      if (firstPps) frames.push(headerFrame(data, firstPps, mod, codecId, ctxKey, 'PPS'));
+    }
 
     /* ---- sample frames ---- */
     var raws = (analyzed && analyzed.frames) || null;
@@ -517,7 +521,10 @@
   /** Convert a codec-module frame (analyzeAnnexB) into the app's frame shape. */
   function frameFromAnalyzer(f, index, codecId, ctxKey) {
     var type = f.type || 'frame';
-    var aux = type === 'SEI' || type === 'AUD' || type === 'filler';
+    var aux = type === 'SEI' || type === 'AUD' || type === 'filler' ||
+              type === 'SPS' || type === 'PPS' || type === 'VPS' ||
+              type === 'APS' || type === 'PH' || type === 'NAL' ||
+              type === 'OPI' || type === 'DCI' || type === 'EOS' || type === 'EOB';
     return {
       track: 1,
       index: index + 1,
