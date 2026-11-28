@@ -94,26 +94,37 @@
   /* ====================================================================== */
 
   /** profile_tier_level( profileTierPresentFlag, maxNumSubLayersMinus1 ) */
-  function parsePTL(r, info, prefix, maxSubLayersMinus1) {
+  function parsePTL(r, info, prefix, maxSubLayersMinus1, profileTierPresentFlag) {
     prefix = prefix || 'general_';
     if (maxSubLayersMinus1 == null) maxSubLayersMinus1 = 0;
+    if (profileTierPresentFlag == null) profileTierPresentFlag = true;
     r.depth++;
-    r.group('profile_tier_level()');
-    var profileIdc = r.u(prefix + 'profile_idc', 7);
-    info.profileIdc = profileIdc;
-    info.profile = PROFILES[profileIdc] || ('profile ' + profileIdc);
-    r.note(info.profile);
-    var tier = r.flag(prefix + 'tier_flag');
-    info.tier = tier;
-    info.generalTierFlag = tier;
-    r.note(tier ? 'High tier' : 'Main tier');
+    r.group('profile_tier_level( profileTierPresentFlag = ' + (profileTierPresentFlag ? 1 : 0) +
+            ', MaxNumSubLayersMinus1 = ' + maxSubLayersMinus1 + ' )');
+    var profileIdc = 0, tier = 0;
+    if (profileTierPresentFlag) {
+      r.cond('profileTierPresentFlag');
+      profileIdc = r.u(prefix + 'profile_idc', 7);
+      info.profileIdc = profileIdc;
+      info.profile = PROFILES[profileIdc] || ('profile ' + profileIdc);
+      r.note(info.profile);
+      tier = r.flag(prefix + 'tier_flag');
+      info.tier = tier;
+      info.generalTierFlag = tier;
+      r.note(tier ? 'High tier' : 'Main tier');
+      r.endBlock();
+    }
     var levelIdc = r.u(prefix + 'level_idc', 8);
     info.levelIdc = levelIdc;
     info.level = levelIdc ? (levelIdc / 30).toFixed(1) : '0.0';
     r.note('Level ' + info.level + ' (level_idc ' + levelIdc + ')');
     r.flag('ptl_frame_only_constraint_flag');
     r.flag('ptl_multilayer_enabled_flag');
-    parseConstraintsInfo(r, info);
+    if (profileTierPresentFlag) {
+      r.cond('profileTierPresentFlag');
+      parseConstraintsInfo(r, info);
+      r.endBlock();
+    }
 
     var subPresent = [];
     if (maxSubLayersMinus1 > 0) {
@@ -123,28 +134,33 @@
       }
       r.endBlock();
     }
-    while (r.bitPos() % 8 !== 0 && r.bitsLeft() > 0) r.flag('ptl_alignment_zero_bit');
-    var numSubProfiles = r.u('ptl_num_sub_profiles', 8);
-    for (i = 0; i < numSubProfiles && i < 32; i++) {
-      r.u('general_sub_profile_idc[' + i + ']', 32);
-    }
+    while (r.bitPos() % 8 !== 0 && r.bitsLeft() > 0) r.flag('ptl_reserved_zero_bit');
     if (maxSubLayersMinus1 > 0) {
       for (i = maxSubLayersMinus1 - 1; i >= 0; i--) {
         if (subPresent[i]) r.u('sublayer_level_idc[' + i + ']', 8);
       }
+    }
+    var numSubProfiles = 0;
+    if (profileTierPresentFlag) {
+      r.cond('profileTierPresentFlag');
+      numSubProfiles = r.u('ptl_num_sub_profiles', 8);
+      for (i = 0; i < numSubProfiles && i < 32; i++) {
+        r.u('general_sub_profile_idc[' + i + ']', 32);
+      }
+      r.endBlock();
     }
     r.depth--;
     return profileIdc;
   }
 
   /**
-   * general_constraint_info(): the gci_present_flag gates a long list of
+   * general_constraints_info(): the gci_present_flag gates a long list of
    * tool constraints; when absent the encoder writes five alignment zeros.
    */
   function parseConstraintsInfo(r, info) {
     var out = {};
     r.depth++;
-    r.group('general_constraint_info()');
+    r.group('general_constraints_info()');
     var present = r.flag('gci_present_flag');
     if (present) {
       r.cond('gci_present_flag');
@@ -170,21 +186,41 @@
       r.flag('gci_one_slice_per_subpic_constraint_flag');
       r.flag('gci_no_subpic_info_constraint_flag');
       r.u('gci_three_minus_max_log2_ctu_size_constraint_idc', 2);
-      var tools = ['mtt', 'max_12bit', 'max_10bit', 'max_8bit', 'max_422chroma',
-                   'max_420chroma', 'max_monochrome', 'intra', 'one_picture_only',
-                   'lower_bit_rate', 'luma_chroma_sep_tree', 'joint_cbcr', 'bdpcm',
-                   'act', 'palette', 'ibc', 'lfnst', 'mts', 'sbt', 'isp', 'mrl',
-                   'mip', 'ccalf', 'gpm', 'lmcs', 'explicit_scaling_list',
-                   'weighted_pred', 'jccr', 'sbtmvp', 'amvr', 'bcw', 'smvd',
-                   'bdof', 'dmvr', 'mmvd', 'affine', 'prof', 'cip', 'mvd_sign',
-                   'bawp', 'rpr', 'res_change'];
-      tools.forEach(function (t) { r.flag('gci_no_' + t + '_constraint_flag'); });
-      r.endBlock();
-    } else {
-      r.cond('!gci_present_flag');
-      for (var z = 0; z < 5; z++) r.flag('gci_alignment_zero_bit');
+      /* H.266 Table 7.3.3.2 — exact tool order after the CTU constraint idc. */
+      var toolFlags = [
+        'partition_constraints_override', 'mtt', 'qtbtt_dual_tree_intra',
+        'palette', 'ibc', 'isp', 'mrl', 'mip', 'cclm',
+        'ref_pic_resampling', 'res_change_in_clvs',
+        'weighted_prediction', 'ref_wraparound', 'temporal_mvp', 'sbtmvp',
+        'amvr', 'bdof', 'smvd', 'dmvr', 'mmvd', 'affine_motion', 'prof',
+        'bcw', 'ciip', 'gpm',
+        'luma_transform_size_64', 'transform_skip', 'bdpcm', 'mts', 'lfnst',
+        'joint_cbcr', 'sbt', 'act', 'explicit_scaling_list', 'dep_quant',
+        'sign_data_hiding', 'cu_qp_delta', 'chroma_qp_offset',
+        'sao', 'alf', 'ccalf', 'lmcs', 'ladf', 'virtual_boundaries'
+      ];
+      for (var ti = 0; ti < toolFlags.length; ti++) {
+        r.flag('gci_no_' + toolFlags[ti] + '_constraint_flag');
+      }
+      var additionalBits = r.u('gci_num_additional_bits', 8);
+      var usedAdditional = 0;
+      if (additionalBits > 5) {
+        r.cond('gci_num_additional_bits > 5');
+        r.flag('gci_all_rap_pictures_constraint_flag');
+        r.flag('gci_no_extended_precision_processing_constraint_flag');
+        r.flag('gci_no_ts_residual_coding_rice_constraint_flag');
+        r.flag('gci_no_rrc_rice_extension_constraint_flag');
+        r.flag('gci_no_persistent_rice_adaptation_constraint_flag');
+        r.flag('gci_no_reverse_last_sig_coeff_constraint_flag');
+        r.endBlock();
+        usedAdditional = 6;
+      }
+      for (var ri = 0; ri < additionalBits - usedAdditional; ri++) {
+        r.flag('gci_reserved_bit[' + ri + ']');
+      }
       r.endBlock();
     }
+    while (r.bitPos() % 8 !== 0 && r.bitsLeft() > 0) r.flag('gci_alignment_zero_bit');
     r.depth--;
     return out;
   }
@@ -226,6 +262,8 @@
   /** ref_pic_list_struct( listIdx, rplsIdx ) — the short-term entries. */
   function refPicListStruct(r, listIdx, rplsIdx, longTerm, pocBits, numLists) {
     var tag = '[' + listIdx + '][' + rplsIdx + ']';
+    r.depth++;
+    r.group('ref_pic_list_struct( listIdx = ' + listIdx + ', rplsIdx = ' + rplsIdx + ' )');
     var entries = r.ue('num_ref_entries' + tag);
     var ltrpInHeader = 0;
     if (longTerm && rplsIdx < numLists && entries > 0) {
@@ -241,6 +279,7 @@
         r.u('rpls_poc_lsb_lt' + tag + '[' + i + ']', pocBits);
       }
     }
+    r.depth--;
   }
 
   /* ------------------------------------------------------------ VPS / SPS */
@@ -305,7 +344,7 @@
         r.flag('vps_all_layers_same_num_sublayers_flag');
         r.endBlock();
       }
-      parsePTL(r, info, 'ptl_');
+      parsePTL(r, info, 'ptl_', maxSubLayers - 1, true);
       r.trailing('rbsp_trailing_bits()');
       return { rows: r.rows, info: info };
     } catch (e) {
@@ -337,7 +376,7 @@
       var ptlPresent = r.flag('sps_ptl_dpb_hrd_params_present_flag');
       if (ptlPresent) {
         r.cond('sps_ptl_dpb_hrd_params_present_flag');
-        parsePTL(r, info, 'general_', maxSubLayersMinus1);
+        parsePTL(r, info, 'general_', maxSubLayersMinus1, true);
         r.endBlock();
       }
 
@@ -404,13 +443,18 @@
       }
 
       if (ptlPresent) {
-        if (maxSubLayersMinus1 > 0) r.flag('sps_sublayer_dpb_params_flag');
-        r.group('sps_dpb_params()');
-        for (i = maxSubLayersMinus1; i >= 0; i--) {
+        r.cond('sps_ptl_dpb_hrd_params_present_flag');
+        var subLayerDpb = 0;
+        if (maxSubLayersMinus1 > 0) subLayerDpb = r.flag('sps_sublayer_dpb_params_flag');
+        r.depth++;
+        r.group('dpb_parameters( MaxSubLayersMinus1 = ' + maxSubLayersMinus1 +
+                ', subLayerInfoFlag = ' + subLayerDpb + ' )');
+        for (i = subLayerDpb ? 0 : maxSubLayersMinus1; i <= maxSubLayersMinus1; i++) {
           r.ue('dpb_max_dec_pic_buffering_minus1[' + i + ']');
           r.ue('dpb_max_num_reorder_pics[' + i + ']');
           r.ue('dpb_max_latency_increase_plus1[' + i + ']');
         }
+        r.depth--;
         info.maxDecPicBuffering = 1;
         info.maxNumReorder = 0;
         r.endBlock();
@@ -452,8 +496,14 @@
         r.endBlock();
       }
 
-      r.flag('sps_max_luma_transform_size_64_flag');
-      if (r.flag('sps_transform_skip_enabled_flag')) {
+      var maxTransform64 = 0;
+      if (info.ctuSize > 32) {
+        r.cond('CtbSizeY > 32');
+        maxTransform64 = r.flag('sps_max_luma_transform_size_64_flag');
+        r.endBlock();
+      }
+      var transformSkip = r.flag('sps_transform_skip_enabled_flag');
+      if (transformSkip) {
         r.cond('sps_transform_skip_enabled_flag');
         r.ue('sps_log2_transform_skip_max_size_minus2');
         r.flag('sps_bdpcm_enabled_flag');
@@ -465,14 +515,13 @@
         r.flag('sps_explicit_mts_inter_enabled_flag');
         r.endBlock();
       }
-      r.flag('sps_lfnst_enabled_flag');
+      var lfnst = r.flag('sps_lfnst_enabled_flag');
 
       if (chromaFormat !== 0) {
         r.cond('sps_chroma_format_idc != 0');
         var jointCbcr = r.flag('sps_joint_cbcr_enabled_flag');
         var numQpTables = r.flag('sps_same_qp_table_for_chroma_flag')
                         ? 1 : (jointCbcr ? 3 : 2);
-        r.group('sps_qp_tables() — ' + numQpTables + ' table(s)');
         for (var qi = 0; qi < numQpTables; qi++) {
           r.se('sps_qp_table_start_minus26[' + qi + ']');
           var qpPoints = r.ue('sps_num_points_in_qp_table_minus1[' + qi + ']');
@@ -481,7 +530,6 @@
             r.ue('sps_delta_qp_diff_val[' + qi + '][' + pj + ']');
           }
         }
-        r.endBlock();
         r.endBlock();
       }
 
@@ -520,7 +568,7 @@
         r.flag('sps_sbtmvp_enabled_flag');
         r.endBlock();
       }
-      r.flag('sps_amvr_enabled_flag');
+      var amvr = r.flag('sps_amvr_enabled_flag');
       if (r.flag('sps_bdof_enabled_flag')) {
         r.cond('sps_bdof_enabled_flag');
         r.flag('sps_bdof_control_present_in_ph_flag');
@@ -544,8 +592,9 @@
       if (r.flag('sps_affine_enabled_flag')) {
         r.cond('sps_affine_enabled_flag');
         r.ue('sps_five_minus_max_num_subblock_merge_cand');
-        if (r.flag('sps_6param_affine_enabled_flag')) {
-          r.cond('sps_6param_affine_enabled_flag');
+        r.flag('sps_6param_affine_enabled_flag');
+        if (amvr) {
+          r.cond('sps_amvr_enabled_flag');
           r.flag('sps_affine_amvr_enabled_flag');
           r.endBlock();
         }
@@ -582,8 +631,18 @@
         r.flag('sps_chroma_vertical_collocated_flag');
         r.endBlock();
       }
-      r.flag('sps_palette_enabled_flag');
-      r.ue('sps_min_qp_prime_ts');
+      var palette = r.flag('sps_palette_enabled_flag');
+      var act = 0;
+      if (chromaFormat === 3 && !maxTransform64) {
+        r.cond('sps_chroma_format_idc == 3 && !sps_max_luma_transform_size_64_flag');
+        act = r.flag('sps_act_enabled_flag');
+        r.endBlock();
+      }
+      if (transformSkip || palette) {
+        r.cond('sps_transform_skip_enabled_flag || sps_palette_enabled_flag');
+        r.ue('sps_min_qp_prime_ts');
+        r.endBlock();
+      }
       if (r.flag('sps_ibc_enabled_flag')) {
         r.cond('sps_ibc_enabled_flag');
         r.ue('sps_six_minus_max_num_ibc_merge_cand');
@@ -591,15 +650,31 @@
       }
       if (r.flag('sps_ladf_enabled_flag')) {
         r.cond('sps_ladf_enabled_flag');
-        var ladfIntervals = r.u('sps_num_ladf_intervals_minus2', 2) + 2;
+        var ladfIntervals = r.u('sps_num_ladf_intervals_minus2', 2) + 1;
         r.se('sps_ladf_lowest_interval_qp_offset');
-        for (i = 0; i < ladfIntervals - 1 && i < 4; i++) {
+        for (i = 0; i < ladfIntervals && i < 4; i++) {
           r.se('sps_ladf_qp_offset[' + i + ']');
-          r.ue('sps_log2_ladf_interval_scale_minus4');
+          r.ue('sps_ladf_delta_threshold_minus1[' + i + ']');
         }
         r.endBlock();
       }
-      r.flag('sps_explicit_scaling_list_enabled_flag');
+      var explicitScaling = r.flag('sps_explicit_scaling_list_enabled_flag');
+      if (lfnst && explicitScaling) {
+        r.cond('sps_lfnst_enabled_flag && sps_explicit_scaling_list_enabled_flag');
+        r.flag('sps_scaling_matrix_for_lfnst_disabled_flag');
+        r.endBlock();
+      }
+      var altColourDisabled = 0;
+      if (act && explicitScaling) {
+        r.cond('sps_act_enabled_flag && sps_explicit_scaling_list_enabled_flag');
+        altColourDisabled = r.flag('sps_scaling_matrix_for_alternative_colour_space_disabled_flag');
+        r.endBlock();
+      }
+      if (altColourDisabled) {
+        r.cond('sps_scaling_matrix_for_alternative_colour_space_disabled_flag');
+        r.flag('sps_scaling_matrix_designated_colour_space_flag');
+        r.endBlock();
+      }
       info.depQuant = r.flag('sps_dep_quant_enabled_flag');
       r.flag('sps_sign_data_hiding_enabled_flag');
       if (r.flag('sps_virtual_boundaries_enabled_flag')) {
@@ -645,7 +720,12 @@
       info.vuiPresent = !!vuiPresent;
       if (vuiPresent) {
         r.cond('sps_vui_parameters_present_flag');
-        parseVUI(r, info);
+        var vuiPayloadSize = r.ue('sps_vui_payload_size_minus1') + 1;
+        while (r.bitPos() % 8 !== 0 && r.bitsLeft() > 0) r.flag('sps_vui_alignment_zero_bit');
+        r.depth++;
+        r.group('vui_payload( payloadSize = ' + vuiPayloadSize + ' )');
+        parseVUI(r, info, vuiPayloadSize);
+        r.depth--;
         r.endBlock();
       }
 
@@ -659,9 +739,9 @@
     }
   }
 
-  function parseVUI(r, info) {
+  function parseVUI(r, info, payloadSize) {
     r.depth++;
-    r.group('vui_parameters()');
+    r.group('vui_parameters( payloadSize = ' + (payloadSize == null ? '—' : payloadSize) + ' )');
     var progressive = r.flag('vui_progressive_source_flag');
     var interlaced = r.flag('vui_interlaced_source_flag');
     r.flag('vui_non_packed_constraint_flag');
@@ -930,8 +1010,9 @@
         rows = rows.concat(extra.rows);
         if (extra.info && extra.info.hdr) info.hdr = MA.hdrSEI.merge(info.hdr, extra.info.hdr);
 
-        tables.push(syn('sei_message(' + (tables.length) + ')',
-          (SEI_TYPES[payloadType] || 'payload type ' + payloadType) + ', ' + payloadSize + ' bytes', rows));
+        tables.push(syn('sei_message()',
+          (SEI_TYPES[payloadType] || 'payload type ' + payloadType) + ', ' + payloadSize +
+          ' bytes (message ' + tables.length + ')', rows));
         p = payloadStart + payloadSize;
       }
     } catch (e) { /* keep the messages already decoded */ }
@@ -1169,7 +1250,8 @@
       tables.push(syn('access_unit_delimiter_rbsp()', 'NAL unit type 20', headerRows.concat(r.rows)));
     } else {
       info.kind = 'other';
-      tables.push(syn('nal_unit(' + type + ')', nalTypeName(type) + ', ' + (end - off) + ' bytes', headerRows));
+      tables.push(syn('nal_unit( NumBytesInNalUnit = ' + (end - off) + ' )',
+        nalTypeName(type) + ', ' + (end - off) + ' bytes', headerRows));
     }
     return { type: type, name: nalTypeName(type), tables: tables, info: info };
   }
