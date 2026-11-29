@@ -229,38 +229,78 @@
   function parseSubpicInfo(r, info, ctuLog2) {
     var numSubpicsMinus1 = r.ue('sps_num_subpics_minus1');
     info.subpics = numSubpicsMinus1 + 1;
-    var wCtu = Math.ceil(info.width / (1 << ctuLog2)) || 1;
-    var hCtu = Math.ceil(info.height / (1 << ctuLog2)) || 1;
+    var ctuSize = 1 << ctuLog2;
+    var wCtu = Math.ceil(info.width / ctuSize) || 1;
+    var hCtu = Math.ceil(info.height / ctuSize) || 1;
     var xBits = Math.ceil(Math.log(wCtu) / Math.LN2) || 1;
     var yBits = Math.ceil(Math.log(hCtu) / Math.LN2) || 1;
-    var sameSize = 0;
+    var sameSize = 0, independent = 0;
     if (numSubpicsMinus1 > 0) {
-      r.flag('sps_independent_subpics_flag');
+      r.cond('sps_num_subpics_minus1 > 0');
+      independent = r.flag('sps_independent_subpics_flag');
       sameSize = r.flag('sps_subpic_same_size_flag');
+      r.endBlock();
     }
-    for (var i = 0; i <= numSubpicsMinus1 && i < 64 && !sameSize; i++) {
-      if (i > 0 && info.width > 0) r.u('sps_subpic_ctu_top_left_x[' + i + ']', xBits);
-      if (i > 0 && info.height > 0) r.u('sps_subpic_ctu_top_left_y[' + i + ']', yBits);
-      if (i < numSubpicsMinus1 && info.width > 0) r.u('sps_subpic_width_minus1[' + i + ']', xBits);
-      if (i < numSubpicsMinus1 && info.height > 0) r.u('sps_subpic_height_minus1[' + i + ']', yBits);
+    var picW = wCtu, picH = hCtu;
+    var geo = [];
+    for (var i = 0; numSubpicsMinus1 > 0 && i <= numSubpicsMinus1 && i < 64; i++) {
+      var sx = 0, sy = 0, sw = picW, sh = picH;
+      if (!sameSize || i === 0) {
+        r.cond('!sps_subpic_same_size_flag || i == 0');
+        if (i > 0 && info.width > ctuSize) sx = r.u('sps_subpic_ctu_top_left_x[' + i + ']', xBits);
+        if (i > 0 && info.height > ctuSize) sy = r.u('sps_subpic_ctu_top_left_y[' + i + ']', yBits);
+        if (i < numSubpicsMinus1 && info.width > ctuSize) {
+          sw = r.u('sps_subpic_width_minus1[' + i + ']', xBits) + 1;
+        }
+        if (i < numSubpicsMinus1 && info.height > ctuSize) {
+          sh = r.u('sps_subpic_height_minus1[' + i + ']', yBits) + 1;
+        }
+        r.endBlock();
+      }
+      if (!independent) {
+        r.cond('!sps_independent_subpics_flag');
+        r.flag('sps_subpic_treated_as_pic_flag[' + i + ']');
+        r.flag('sps_loop_filter_across_subpic_enabled_flag[' + i + ']');
+        r.endBlock();
+      }
+      geo.push({ x: sx, y: sy, w: sw, h: sh });
     }
+    if (sameSize && geo.length > 1) {
+      var gw = geo[0].w || picW, gh = geo[0].h || picH;
+      var cols = Math.max(1, Math.floor(picW / gw));
+      for (i = 0; i < geo.length; i++) {
+        geo[i] = {
+          x: (i % cols) * gw, y: Math.floor(i / cols) * gh, w: gw, h: gh
+        };
+      }
+    } else if (geo.length > 1) {
+      var last = geo[geo.length - 1];
+      last.w = Math.max(1, picW - last.x);
+      last.h = Math.max(1, picH - last.y);
+    }
+    info.subpicGeo = geo;
+    info.picWctbs = picW;
+    info.picHctbs = picH;
     var subpicIdLen = r.ue('sps_subpic_id_len_minus1') + 1;
     info.subpicIdLen = subpicIdLen;
+    var ids = [];
+    for (i = 0; i < info.subpics; i++) ids[i] = i;
     if (r.flag('sps_subpic_id_mapping_explicitly_signalled_flag')) {
       r.cond('sps_subpic_id_mapping_explicitly_signalled_flag');
       if (r.flag('sps_subpic_id_mapping_present_flag')) {
         r.cond('sps_subpic_id_mapping_present_flag');
-        for (i = 0; i <= numSubpicsMinus1 && i < 64; i++) {
-          r.u('sps_subpic_id[' + i + ']', subpicIdLen);
+        for (i = 0; i < info.subpics && i < 64; i++) {
+          ids[i] = r.u('sps_subpic_id[' + i + ']', subpicIdLen);
         }
         r.endBlock();
       }
       r.endBlock();
     }
+    info.subpicIds = ids;
   }
 
-  /** ref_pic_list_struct( listIdx, rplsIdx ) — the short-term entries. */
-  function refPicListStruct(r, listIdx, rplsIdx, longTerm, pocBits, numLists) {
+  /** ref_pic_list_struct( listIdx, rplsIdx ) — 7.3.10. */
+  function refPicListStruct(r, listIdx, rplsIdx, longTerm, pocBits, numLists, interLayer) {
     var tag = '[' + listIdx + '][' + rplsIdx + ']';
     r.depth++;
     r.group('ref_pic_list_struct( listIdx = ' + listIdx + ', rplsIdx = ' + rplsIdx + ' )');
@@ -269,14 +309,169 @@
     if (longTerm && rplsIdx < numLists && entries > 0) {
       ltrpInHeader = r.flag('ltrp_in_header_flag' + tag);
     }
+    var ltrpCount = 0, pocLsbLt = [];
     for (var i = 0; i < entries && i < 64; i++) {
-      var shortTerm = true;
-      if (longTerm && i > 0) shortTerm = !!r.flag('st_ref_pic_flag' + tag + '[' + i + ']');
+      var inter = 0;
+      if (interLayer) {
+        r.cond('sps_inter_layer_prediction_enabled_flag');
+        inter = r.flag('inter_layer_ref_pic_flag' + tag + '[' + i + ']');
+        r.endBlock();
+      }
+      if (inter) {
+        r.ue('ilrp_idx' + tag + '[' + i + ']');
+        continue;
+      }
+      var shortTerm = 1;
+      if (longTerm) shortTerm = r.flag('st_ref_pic_flag' + tag + '[' + i + ']');
       if (shortTerm) {
         var absDelta = r.ue('abs_delta_poc_st' + tag + '[' + i + ']');
         if (absDelta > 0) r.flag('strp_entry_sign_flag' + tag + '[' + i + ']');
-      } else if (!ltrpInHeader) {
-        r.u('rpls_poc_lsb_lt' + tag + '[' + i + ']', pocBits);
+      } else {
+        ltrpCount++;
+        if (!ltrpInHeader) {
+          pocLsbLt.push(r.u('rpls_poc_lsb_lt' + tag + '[' + i + ']', pocBits));
+        }
+      }
+    }
+    r.depth--;
+    return {
+      entries: entries, ltrpInHeader: !!ltrpInHeader,
+      ltrpCount: ltrpCount, pocLsbLt: pocLsbLt
+    };
+  }
+
+  /**
+   * ref_pic_lists() — 7.3.9. Returns the active list sizes and LTRP state so
+   * sh_num_ref_idx_active_override_flag / pred_weight_table() can be sized.
+   */
+  function readRefPicLists(r, sps, pps, out) {
+    r.depth++;
+    r.group('ref_pic_lists()');
+    var rpls = sps.rpls || [[], []];
+    var numRpl = sps.numRpl || [0, 0];
+    var pocBits = sps.log2MaxPocLsb || 8;
+    var st = { entries: [0, 0], rplIdx: [0, 0], rpl: [null, null] };
+    var prevSpsFlag = 0;
+    for (var i = 0; i < 2; i++) {
+      var spsFlag = 0;
+      var present = numRpl[i] > 0 && (i === 0 || (i === 1 && pps.rpl1IdxPresent));
+      if (present) {
+        r.cond('sps_num_ref_pic_lists[ ' + i + ' ] > 0' +
+               (i === 1 ? ' && pps_rpl1_idx_present_flag' : ''));
+        spsFlag = r.flag('rpl_sps_flag[' + i + ']');
+        r.endBlock();
+      } else if (i === 1 && numRpl[1] > 0) {
+        r.note('rpl_sps_flag[ 1 ] inferred = rpl_sps_flag[ 0 ]');
+        spsFlag = prevSpsFlag;
+      }
+      prevSpsFlag = spsFlag;
+      if (spsFlag) {
+        if (numRpl[i] > 1 && (i === 0 || (i === 1 && pps.rpl1IdxPresent))) {
+          r.cond('sps_num_ref_pic_lists[ ' + i + ' ] > 1' +
+                 (i === 1 ? ' && pps_rpl1_idx_present_flag' : ''));
+          var bits = Math.ceil(Math.log(numRpl[i]) / Math.LN2) || 1;
+          st.rplIdx[i] = r.u('rpl_idx[' + i + ']', bits);
+          r.endBlock();
+        }
+        st.rpl[i] = (rpls[i] && rpls[i][st.rplIdx[i]]) || null;
+      } else {
+        st.rpl[i] = refPicListStruct(r, i, numRpl[i], sps.longTerm, pocBits,
+                                     numRpl[i], sps.interLayer);
+      }
+      var rpl = st.rpl[i];
+      st.entries[i] = rpl ? rpl.entries : 0;
+      var nLtrp = rpl ? rpl.ltrpCount : 0;
+      for (var j = 0; j < nLtrp; j++) {
+        if (rpl.ltrpInHeader) {
+          r.cond('ltrp_in_header_flag[ ' + i + ' ][ RplsIdx[ ' + i + ' ] ]');
+          r.u('poc_lsb_lt[' + i + '][' + j + ']', pocBits);
+          r.endBlock();
+        }
+        var msbPresent = r.flag('delta_poc_msb_cycle_present_flag[' + i + '][' + j + ']');
+        if (msbPresent) {
+          r.cond('delta_poc_msb_cycle_present_flag[ ' + i + ' ][ ' + j + ' ]');
+          r.ue('delta_poc_msb_cycle_lt[' + i + '][' + j + ']');
+          r.endBlock();
+        }
+      }
+    }
+    if (out) out.rplInfo = st;
+    r.depth--;
+    return st;
+  }
+
+  /** pred_weight_table() — 7.3.8. */
+  function readPredWeightTable(r, sps, pps, rplInfo, numRefIdxActive) {
+    r.depth++;
+    r.group('pred_weight_table()');
+    var chroma = (sps.chromaFormatIdc || 0) !== 0;
+    var entries = rplInfo ? rplInfo.entries : [0, 0];
+    r.ue('luma_log2_weight_denom');
+    if (chroma) {
+      r.cond('sps_chroma_format_idc != 0');
+      r.se('delta_chroma_log2_weight_denom');
+      r.endBlock();
+    }
+    var numL0 = numRefIdxActive ? numRefIdxActive[0] : 0;
+    if (pps.wpInfoInPh) {
+      r.cond('pps_wp_info_in_ph_flag');
+      numL0 = r.ue('num_l0_weights');
+      r.endBlock();
+    }
+    if (numL0 > 32) numL0 = 32;
+    var luma0 = [], chroma0 = [], i, j;
+    for (i = 0; i < numL0; i++) luma0[i] = r.flag('luma_weight_l0_flag[' + i + ']');
+    if (chroma) {
+      r.cond('sps_chroma_format_idc != 0');
+      for (i = 0; i < numL0; i++) chroma0[i] = r.flag('chroma_weight_l0_flag[' + i + ']');
+      r.endBlock();
+    }
+    for (i = 0; i < numL0; i++) {
+      if (luma0[i]) {
+        r.cond('luma_weight_l0_flag[ ' + i + ' ]');
+        r.se('delta_luma_weight_l0[' + i + ']');
+        r.se('luma_offset_l0[' + i + ']');
+        r.endBlock();
+      }
+      if (chroma0[i]) {
+        r.cond('chroma_weight_l0_flag[ ' + i + ' ]');
+        for (j = 0; j < 2; j++) {
+          r.se('delta_chroma_weight_l0[' + i + '][' + j + ']');
+          r.se('delta_chroma_offset_l0[' + i + '][' + j + ']');
+        }
+        r.endBlock();
+      }
+    }
+
+    var numL1 = pps.weightedBipred ? (numRefIdxActive ? numRefIdxActive[1] : 0) : 0;
+    if (pps.weightedBipred && pps.wpInfoInPh && entries[1] > 0) {
+      r.cond('pps_weighted_bipred_flag && pps_wp_info_in_ph_flag && ' +
+             'num_ref_entries[ 1 ][ RplsIdx[ 1 ] ] > 0');
+      numL1 = r.ue('num_l1_weights');
+      r.endBlock();
+    }
+    if (numL1 > 32) numL1 = 32;
+    var luma1 = [], chroma1 = [];
+    for (i = 0; i < numL1; i++) luma1[i] = r.flag('luma_weight_l1_flag[' + i + ']');
+    if (chroma) {
+      r.cond('sps_chroma_format_idc != 0');
+      for (i = 0; i < numL1; i++) chroma1[i] = r.flag('chroma_weight_l1_flag[' + i + ']');
+      r.endBlock();
+    }
+    for (i = 0; i < numL1; i++) {
+      if (luma1[i]) {
+        r.cond('luma_weight_l1_flag[ ' + i + ' ]');
+        r.se('delta_luma_weight_l1[' + i + ']');
+        r.se('luma_offset_l1[' + i + ']');
+        r.endBlock();
+      }
+      if (chroma1[i]) {
+        r.cond('chroma_weight_l1_flag[ ' + i + ' ]');
+        for (j = 0; j < 2; j++) {
+          r.se('delta_chroma_weight_l1[' + i + '][' + j + ']');
+          r.se('delta_chroma_offset_l1[' + i + '][' + j + ']');
+        }
+        r.endBlock();
       }
     }
     r.depth--;
@@ -284,67 +479,233 @@
 
   /* ------------------------------------------------------------ VPS / SPS */
 
+  /** dpb_parameters( MaxSubLayersMinus1, subLayerInfoFlag ) — 7.3.3.3. */
+  function readDpbParameters(r, maxSubLayersMinus1, subLayerInfoFlag) {
+    r.depth++;
+    r.group('dpb_parameters( MaxSubLayersMinus1 = ' + maxSubLayersMinus1 +
+            ', subLayerInfoFlag = ' + (subLayerInfoFlag ? 1 : 0) + ' )');
+    var start = subLayerInfoFlag ? 0 : maxSubLayersMinus1;
+    for (var i = start; i <= maxSubLayersMinus1; i++) {
+      r.ue('dpb_max_dec_pic_buffering_minus1[' + i + ']');
+      r.ue('dpb_max_num_reorder_pics[' + i + ']');
+      r.ue('dpb_max_latency_increase_plus1[' + i + ']');
+    }
+    r.depth--;
+  }
+
   function parseVPS(rbsp, base) {
     var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = {};
     try {
       info.vpsId = r.u('vps_video_parameter_set_id', 4);
-      var maxLayers = r.u('vps_max_layers_minus1', 6) + 1;
-      var maxSubLayers = r.u('vps_max_sublayers_minus1', 3) + 1;
-      info.maxLayers = maxLayers; info.maxSubLayers = maxSubLayers;
-      if (maxLayers > 1 && maxSubLayers > 1) {
+      var maxLayersMinus1 = r.u('vps_max_layers_minus1', 6);
+      var maxSubLayersMinus1 = r.u('vps_max_sublayers_minus1', 3);
+      var maxLayers = maxLayersMinus1 + 1;
+      info.maxLayers = maxLayers;
+      info.maxSubLayers = maxSubLayersMinus1 + 1;
+
+      var defaultTid = 1;
+      if (maxLayersMinus1 > 0 && maxSubLayersMinus1 > 0) {
         r.cond('vps_max_layers_minus1 > 0 && vps_max_sublayers_minus1 > 0');
-        r.u('vps_default_ptl_dpb_hrd_max_tid_flag', 1);
+        defaultTid = r.flag('vps_default_ptl_dpb_hrd_max_tid_flag');
         r.endBlock();
       }
-      if (maxLayers > 1) {
+      var allIndependent = 1;
+      if (maxLayersMinus1 > 0) {
         r.cond('vps_max_layers_minus1 > 0');
-        r.flag('vps_all_independent_layers_flag');
+        allIndependent = r.flag('vps_all_independent_layers_flag');
         r.endBlock();
       }
-      var independent = r.rows[r.rows.length - 1].value;
+      var layerId = [], indepLayer = [], directRef = [], maxTidRef = [];
       for (var i = 0; i < maxLayers; i++) {
-        r.u('vps_layer_id[' + i + ']', 6);
-        if (i > 0 && !independent) {
+        layerId[i] = r.u('vps_layer_id[' + i + ']', 6);
+        indepLayer[i] = 1;
+        directRef[i] = [];
+        maxTidRef[i] = [];
+        if (i > 0 && !allIndependent) {
           r.cond('i > 0 && !vps_all_independent_layers_flag');
-          if (r.flag('vps_independent_layer_flag[' + i + ']')) { r.endBlock(); continue; }
-          var maxTid = r.u('vps_max_tid_ref_present_flag[' + i + ']', 1);
-          for (var j = 0; j < i; j++) {
-            if (r.flag('vps_direct_ref_layer_flag[' + i + '][' + j + ']')) {
-              r.cond('vps_direct_ref_layer_flag[ ' + i + ' ][ ' + j + ' ]');
-              if (maxTid) {
-                r.cond('vps_max_tid_ref_present_flag[ ' + i + ' ]');
-                r.u('vps_max_tid_il_ref_pics_plus1[' + i + '][' + j + ']', 3);
+          indepLayer[i] = r.flag('vps_independent_layer_flag[' + i + ']');
+          if (!indepLayer[i]) {
+            r.cond('!vps_independent_layer_flag[ ' + i + ' ]');
+            var tidPresent = r.flag('vps_max_tid_ref_present_flag[' + i + ']');
+            for (var j = 0; j < i; j++) {
+              directRef[i][j] = r.flag('vps_direct_ref_layer_flag[' + i + '][' + j + ']');
+              if (directRef[i][j] && tidPresent) {
+                r.cond('vps_direct_ref_layer_flag[ ' + i + ' ][ ' + j + ' ] && ' +
+                       'vps_max_tid_ref_present_flag[ ' + i + ' ]');
+                maxTidRef[i][j] = r.u('vps_max_tid_il_ref_pics_plus1[' + i + '][' + j + ']', 3);
                 r.endBlock();
               }
-              r.endBlock();
             }
-          }
-          r.endBlock();
-        }
-      }
-      if (maxLayers > 1) {
-        r.cond('vps_max_layers_minus1 > 0');
-        if (r.flag('vps_each_layer_is_an_ols_flag')) { /* nothing further */ }
-        else {
-          r.group('else  /* !vps_each_layer_is_an_ols_flag */');
-          r.depth++;
-          if (maxSubLayers > 1) {
-            r.cond('vps_max_sublayers_minus1 > 0');
-            r.u('vps_ols_mode_idc', 2);
             r.endBlock();
           }
-          r.u('vps_num_output_layer_sets_minus2', 8);
+          r.endBlock();
+        }
+      }
+
+      var eachLayerIsOls = 1, olsMode = 4, numOutSetsMinus2 = 0;
+      var outputLayerFlag = [];
+      var numPtlsMinus1 = 0;
+      if (maxLayersMinus1 > 0) {
+        r.cond('vps_max_layers_minus1 > 0');
+        if (allIndependent) {
+          r.cond('vps_all_independent_layers_flag');
+          eachLayerIsOls = r.flag('vps_each_layer_is_an_ols_flag');
+          r.endBlock();
+        }
+        if (!eachLayerIsOls) {
+          r.cond('!vps_each_layer_is_an_ols_flag');
+          if (!allIndependent) {
+            r.cond('!vps_all_independent_layers_flag');
+            olsMode = r.u('vps_ols_mode_idc', 2);
+            r.endBlock();
+          } else {
+            olsMode = 0;
+          }
+          if (olsMode === 2) {
+            r.cond('vps_ols_mode_idc == 2');
+            numOutSetsMinus2 = r.u('vps_num_output_layer_sets_minus2', 8);
+            for (var oi = 1; oi <= numOutSetsMinus2 + 1; oi++) {
+              outputLayerFlag[oi] = [];
+              for (j = 0; j <= maxLayersMinus1; j++) {
+                outputLayerFlag[oi][j] = r.flag('vps_ols_output_layer_flag[' +
+                                                oi + '][' + j + ']');
+              }
+            }
+            r.endBlock();
+          }
+          r.endBlock();
+        }
+        numPtlsMinus1 = r.u('vps_num_ptls_minus1', 8);
+        r.endBlock();
+      }
+
+      /* 7.4.3.3 — TotalNumOlss and NumMultiLayerOlss. */
+      var totalOlss;
+      if (eachLayerIsOls) totalOlss = maxLayers;
+      else if (olsMode === 2) totalOlss = numOutSetsMinus2 + 2;
+      else totalOlss = maxLayers;
+      var numLayersInOls = [1];
+      var numMulti = 0;
+      for (i = 1; i < totalOlss; i++) {
+        var nLayers;
+        if (eachLayerIsOls) {
+          nLayers = 1;
+        } else if (olsMode === 0 || olsMode === 1) {
+          nLayers = i + 1;
+        } else {
+          var incl = [], cnt = 0, k;
+          for (k = 0; k <= maxLayersMinus1; k++) {
+            if (outputLayerFlag[i] && outputLayerFlag[i][k]) { incl[k] = 1; cnt++; }
+          }
+          for (k = 0; k <= maxLayersMinus1; k++) {
+            if (outputLayerFlag[i] && outputLayerFlag[i][k]) {
+              for (var m = 0; m < k; m++) {
+                if (directRef[k][m] && !incl[m]) { incl[m] = 1; cnt++; }
+              }
+            }
+          }
+          nLayers = cnt;
+        }
+        numLayersInOls[i] = nLayers;
+        if (nLayers > 1) numMulti++;
+      }
+      info.totalOlss = totalOlss;
+      info.numMultiLayerOlss = numMulti;
+
+      var ptPresent = [], ptlMaxTid = [];
+      for (i = 0; i <= numPtlsMinus1; i++) {
+        ptPresent[i] = i === 0 ? 1 : 0;
+        ptlMaxTid[i] = defaultTid ? maxSubLayersMinus1 : 0;
+        if (i > 0) {
+          r.cond('i > 0');
+          ptPresent[i] = r.flag('vps_pt_present_flag[' + i + ']');
+          r.endBlock();
+        }
+        if (!defaultTid) {
+          r.cond('!vps_default_ptl_dpb_hrd_max_tid_flag');
+          ptlMaxTid[i] = r.u('vps_ptl_max_tid[' + i + ']', 3);
+          r.endBlock();
+        }
+      }
+      while (r.bitPos() % 8 !== 0 && r.bitsLeft() > 0) r.flag('vps_ptl_alignment_zero_bit');
+      for (i = 0; i <= numPtlsMinus1; i++) {
+        parsePTL(r, info, 'ptl_', ptlMaxTid[i], !!ptPresent[i]);
+      }
+      if (numPtlsMinus1 > 0 && numPtlsMinus1 + 1 !== totalOlss) {
+        r.cond('vps_num_ptls_minus1 > 0 && vps_num_ptls_minus1 + 1 != TotalNumOlss');
+        for (i = 0; i < totalOlss && i < 256; i++) r.u('vps_ols_ptl_idx[' + i + ']', 8);
+        r.endBlock();
+      }
+
+      if (!eachLayerIsOls) {
+        r.cond('!vps_each_layer_is_an_ols_flag');
+        var vpsNumDpbParams = r.ue('vps_num_dpb_params_minus1') + 1;
+        var sublayerDpb = 0;
+        if (maxSubLayersMinus1 > 0) {
+          r.cond('vps_max_sublayers_minus1 > 0');
+          sublayerDpb = r.flag('vps_sublayer_dpb_params_present_flag');
+          r.endBlock();
+        }
+        for (i = 0; i < vpsNumDpbParams && i < 64; i++) {
+          var dpbMaxTid = maxSubLayersMinus1;
+          if (!defaultTid) {
+            r.cond('!vps_default_ptl_dpb_hrd_max_tid_flag');
+            dpbMaxTid = r.u('vps_dpb_max_tid[' + i + ']', 3);
+            r.endBlock();
+          }
+          readDpbParameters(r, dpbMaxTid, sublayerDpb);
+        }
+        for (i = 0; i < numMulti && i < 256; i++) {
+          r.ue('vps_ols_dpb_pic_width[' + i + ']');
+          r.ue('vps_ols_dpb_pic_height[' + i + ']');
+          r.u('vps_ols_dpb_chroma_format[' + i + ']', 2);
+          r.ue('vps_ols_dpb_bitdepth_minus8[' + i + ']');
+          if (vpsNumDpbParams > 1 && vpsNumDpbParams !== numMulti) {
+            r.cond('VpsNumDpbParams > 1 && VpsNumDpbParams != NumMultiLayerOlss');
+            r.ue('vps_ols_dpb_params_idx[' + i + ']');
+            r.endBlock();
+          }
+        }
+        if (r.flag('vps_timing_hrd_params_present_flag')) {
+          r.cond('vps_timing_hrd_params_present_flag');
+          var vpsG = readGeneralTimingHrd(r, info);
+          var sublayerCpb = 0;
+          if (maxSubLayersMinus1 > 0) {
+            r.cond('vps_max_sublayers_minus1 > 0');
+            sublayerCpb = r.flag('vps_sublayer_cpb_params_present_flag');
+            r.endBlock();
+          }
+          var numOlsTiming = r.ue('vps_num_ols_timing_hrd_params_minus1');
+          for (i = 0; i <= numOlsTiming && i < 64; i++) {
+            var hrdMaxTid = maxSubLayersMinus1;
+            if (!defaultTid) {
+              r.cond('!vps_default_ptl_dpb_hrd_max_tid_flag');
+              hrdMaxTid = r.u('vps_hrd_max_tid[' + i + ']', 3);
+              r.endBlock();
+            }
+            var firstSub = sublayerCpb ? 0 : hrdMaxTid;
+            var olsRes = readOlsTimingHrd(r, vpsG, firstSub, hrdMaxTid);
+            if (olsRes.incomplete) break;
+          }
+          if (numOlsTiming > 0 && numOlsTiming + 1 !== numMulti) {
+            r.cond('vps_num_ols_timing_hrd_params_minus1 > 0 && ' +
+                   'vps_num_ols_timing_hrd_params_minus1 + 1 != NumMultiLayerOlss');
+            for (i = 0; i < numMulti && i < 256; i++) {
+              r.ue('vps_ols_timing_hrd_idx[' + i + ']');
+            }
+            r.endBlock();
+          }
           r.endBlock();
         }
         r.endBlock();
       }
-      if (maxSubLayers > 1) {
-        r.cond('vps_max_sublayers_minus1 > 0');
-        r.flag('vps_all_layers_same_num_sublayers_flag');
+
+      if (r.flag('vps_extension_flag')) {
+        r.cond('vps_extension_flag');
+        while (r.bitsLeft() > 8) r.flag('vps_extension_data_flag');
         r.endBlock();
       }
-      parsePTL(r, info, 'ptl_', maxSubLayers - 1, true);
       r.trailing('rbsp_trailing_bits()');
       return { rows: r.rows, info: info };
     } catch (e) {
@@ -375,7 +736,7 @@
    * general_timing_hrd_parameters() followed by ols_timing_hrd_parameters()
    * (7.3.5.1 and 7.3.5.2). The caller supplies the surrounding if() braces.
    */
-  function readTimingHrdParams(r, info, maxSubLayersMinus1) {
+  function readGeneralTimingHrd(r, info) {
     r.depth++;
     r.group('general_timing_hrd_parameters()');
     var numUnits = r.u('num_units_in_tick', 32);
@@ -411,15 +772,13 @@
     info.vclHrd = !!vclHrd;
     info.hrdCpbCnt = cpbCnt;
     r.depth--;
+    return { nalHrd: !!nalHrd, vclHrd: !!vclHrd, duHrd: duHrd, cpbCnt: cpbCnt };
+  }
 
-    var subCpb = 0;
-    if (maxSubLayersMinus1 > 0) {
-      r.cond('sps_max_sublayers_minus1 > 0');
-      subCpb = r.flag('sps_sublayer_cpb_params_present_flag');
-      r.endBlock();
-    }
-    var first = subCpb ? 0 : maxSubLayersMinus1;
-
+  /** ols_timing_hrd_parameters( firstSubLayer, MaxSubLayersVal ) — 7.3.5.2. */
+  function readOlsTimingHrd(r, g, first, maxSubLayersMinus1) {
+    var nalHrd = g.nalHrd, vclHrd = g.vclHrd;
+    var duHrd = g.duHrd, cpbCnt = g.cpbCnt;
     if (cpbCnt > 31) {
       r.note('hrd_cpb_cnt_minus1 = ' + cpbCnt + ' is implausible — OLS HRD syntax omitted');
       return { incomplete: true };
@@ -459,6 +818,19 @@
     }
     r.depth--;
     return {};
+  }
+
+  /** SPS timing wrapper: adds sps_sublayer_cpb_params_present_flag. */
+  function readTimingHrdParams(r, info, maxSubLayersMinus1) {
+    var g = readGeneralTimingHrd(r, info);
+    var subCpb = 0;
+    if (maxSubLayersMinus1 > 0) {
+      r.cond('sps_max_sublayers_minus1 > 0');
+      subCpb = r.flag('sps_sublayer_cpb_params_present_flag');
+      r.endBlock();
+    }
+    var first = subCpb ? 0 : maxSubLayersMinus1;
+    return readOlsTimingHrd(r, g, first, maxSubLayersMinus1);
   }
 
   function parseSPS(rbsp, base) {
@@ -528,7 +900,7 @@
       info.bitDepthChroma = info.bitDepth;
       r.note(info.bitDepth + '-bit, ' + (CHROMA_FORMAT[chromaFormat] || ''));
       info.entropySync = r.flag('sps_entropy_coding_sync_enabled_flag');
-      r.flag('sps_entry_point_offsets_present_flag');
+      info.entryPointsPresent = r.flag('sps_entry_point_offsets_present_flag');
 
       var pocBits = r.u('sps_log2_max_pic_order_cnt_lsb_minus4', 4) + 4;
       info.log2MaxPocLsb = pocBits;
@@ -659,20 +1031,30 @@
       var longTerm = r.flag('sps_long_term_ref_pics_flag');
       if (vpsId > 0) {
         r.cond('sps_video_parameter_set_id > 0');
-        r.flag('sps_inter_layer_prediction_enabled_flag');
+        info.interLayer = r.flag('sps_inter_layer_prediction_enabled_flag');
         r.endBlock();
       }
+      info.longTerm = !!longTerm;
+      info.pocBits = pocBits;
       info.idrRpl = r.flag('sps_idr_rpl_present_flag');
       var rpl1Same = r.flag('sps_rpl1_same_as_rpl0_flag');
       var numRplLists = rpl1Same ? 1 : 2;
+      info.rpls = [[], []];
+      info.numRpl = [0, 0];
       if (!rpl1Same) r.cond('!sps_rpl1_same_as_rpl0_flag');
       for (i = 0; i < numRplLists; i++) {
         var listCount = r.ue('sps_num_ref_pic_lists[' + i + ']');
+        info.numRpl[i] = listCount;
         for (var li = 0; li < listCount && li < 64; li++) {
-          refPicListStruct(r, i, li, longTerm, pocBits, listCount);
+          info.rpls[i].push(refPicListStruct(r, i, li, longTerm, pocBits, listCount,
+                                             info.interLayer));
         }
       }
       if (!rpl1Same) r.endBlock();
+      if (rpl1Same) {
+        info.numRpl[1] = info.numRpl[0];
+        info.rpls[1] = info.rpls[0];
+      }
 
       r.flag('sps_ref_wraparound_enabled_flag');
       info.temporalMvp = r.flag('sps_temporal_mvp_enabled_flag');
@@ -834,7 +1216,31 @@
         r.endBlock();
       }
 
-      r.flag('sps_extension_flag');
+      var ext7 = 0;
+      if (r.flag('sps_extension_flag')) {
+        r.cond('sps_extension_flag');
+        var rangeExt = r.flag('sps_range_extension_flag');
+        ext7 = r.u('sps_extension_7bits', 7);
+        if (rangeExt) {
+          r.cond('sps_range_extension_flag');
+          info.extendedPrecision = r.flag('sps_extended_precision_flag');
+          if (transformSkip) {
+            r.cond('sps_transform_skip_enabled_flag');
+            info.tsResidualRice = r.flag('sps_ts_residual_coding_rice_present_in_sh_flag');
+            r.endBlock();
+          }
+          r.flag('sps_rrc_rice_extension_flag');
+          r.flag('sps_persistent_rice_adaptation_enabled_flag');
+          info.reverseLastSig = r.flag('sps_reverse_last_sig_coeff_enabled_flag');
+          r.endBlock();
+        }
+        r.endBlock();
+      }
+      if (ext7) {
+        r.cond('sps_extension_7bits');
+        while (r.bitsLeft() > 8) r.flag('sps_extension_data_flag');
+        r.endBlock();
+      }
       r.trailing('rbsp_trailing_bits()');
       info.incomplete = !!r.overrun;
       return { rows: r.rows, info: info };
@@ -912,7 +1318,7 @@
 
   /* ------------------------------------------------------------------ PPS */
 
-  function parsePPS(rbsp, base) {
+  function parsePPS(rbsp, base, ctx) {
     var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = {};
     try {
@@ -952,59 +1358,259 @@
       info.dbfInfoInPh = 0;
       info.deblockingOverride = 0;
       info.deblockingDisabled = 0;
-      if (!noPartition) {
-        r.cond('!pps_no_pic_partition_flag');
-        var ctuLog2 = r.u('pps_log2_ctu_size_minus5', 2) + 5;
-        var numExpCols = r.ue('pps_num_exp_tile_columns_minus1') + 1;
-        var numExpRows = r.ue('pps_num_exp_tile_rows_minus1') + 1;
-        for (var i = 0; i < numExpCols && i < 64; i++) r.ue('pps_tile_column_width_minus1[' + i + ']');
-        for (i = 0; i < numExpRows && i < 64; i++) r.ue('pps_tile_row_height_minus1[' + i + ']');
-        var rectSlice = r.flag('pps_rect_slice_flag');
-        if (rectSlice) {
-          r.cond('pps_rect_slice_flag');
-          if (!r.flag('pps_single_slice_per_subpic_flag')) {
-            var numSlices = r.ue('pps_num_slices_in_pic_minus1');
-            if (numSlices > 1) r.flag('pps_tile_idx_delta_present_flag');
-            r.endBlock();
-            r.endBlock();
-            r.rows.push({
-              name: '… slice layout', syntax: '', bits: 0, value: '',
-              note: 'not decoded — ' + (numSlices + 1) + ' slices',
-              offset: (base || 0) + Math.floor(r.bitPos() / 8), depth: r.depth
-            });
-            info.incomplete = true;
-            return { rows: r.rows, info: info };
-          }
-          r.endBlock();
-        } else {
-          var numExpSlices = r.ue('pps_num_exp_slices_in_tile[0]');
-          for (i = 0; i < numExpSlices && i < 16; i++) r.ue('pps_exp_slice_height_in_tiles_minus1[' + i + ']');
-        }
-        r.flag('pps_loop_filter_across_tiles_enabled_flag');
-        r.endBlock();
-        info.tiles = true;
-        info.tileColumns = numExpCols;
-        info.tileRows = numExpRows;
-        info.numTiles = numExpCols * numExpRows;
-        info.rectSlice = !!rectSlice;
-      }
 
       if (r.flag('pps_subpic_id_mapping_present_flag')) {
         r.cond('pps_subpic_id_mapping_present_flag');
-        var numSubpicIds = r.ue('pps_num_subpics_minus1') + 1;
-        var subpicIdLen = r.ue('pps_subpic_id_len_minus1') + 1;
-        for (i = 0; i < numSubpicIds && i < 64; i++) {
-          r.u('pps_subpic_id[' + i + ']', subpicIdLen);
+        var numSubpicIds = (ctx && ctx.sps && ctx.sps.subpics) || 1;
+        if (!noPartition) {
+          r.cond('!pps_no_pic_partition_flag');
+          numSubpicIds = r.ue('pps_num_subpics_minus1') + 1;
+          r.endBlock();
         }
+        var subpicIdLen = r.ue('pps_subpic_id_len_minus1') + 1;
+        var ppsIds = [];
+        for (var si = 0; si < numSubpicIds && si < 64; si++) {
+          ppsIds[si] = r.u('pps_subpic_id[' + si + ']', subpicIdLen);
+        }
+        info.subpicIds = ppsIds;
         r.endBlock();
       }
+
+      if (!noPartition) {
+        r.cond('!pps_no_pic_partition_flag');
+        var ctuLog2 = r.u('pps_log2_ctu_size_minus5', 2) + 5;
+        var ctuSize = 1 << ctuLog2;
+        var picWctbs = Math.ceil(info.width / ctuSize) || 1;
+        var picHctbs = Math.ceil(info.height / ctuSize) || 1;
+        var numExpCols = r.ue('pps_num_exp_tile_columns_minus1') + 1;
+        var numExpRows = r.ue('pps_num_exp_tile_rows_minus1') + 1;
+        var colW = [], rowH = [], i;
+        for (i = 0; i < numExpCols && i < 128; i++) {
+          colW[i] = r.ue('pps_tile_column_width_minus1[' + i + ']') + 1;
+        }
+        for (i = 0; i < numExpRows && i < 128; i++) {
+          rowH[i] = r.ue('pps_tile_row_height_minus1[' + i + ']') + 1;
+        }
+        /* 6.5.1 — remaining columns / rows repeat the last explicit width. */
+        var remW = picWctbs, remH = picHctbs;
+        for (i = 0; i < colW.length; i++) remW -= colW[i];
+        var uniW = colW[colW.length - 1] || 1;
+        while (remW >= uniW && colW.length < 256) { colW.push(uniW); remW -= uniW; }
+        if (remW > 0) colW.push(remW);
+        for (i = 0; i < rowH.length; i++) remH -= rowH[i];
+        var uniH = rowH[rowH.length - 1] || 1;
+        while (remH >= uniH && rowH.length < 256) { rowH.push(uniH); remH -= uniH; }
+        if (remH > 0) rowH.push(remH);
+        var numCols = colW.length, numRows = rowH.length;
+        var colBd = [0], rowBd = [0];
+        for (i = 0; i < numCols; i++) colBd.push(colBd[i] + colW[i]);
+        for (i = 0; i < numRows; i++) rowBd.push(rowBd[i] + rowH[i]);
+        var numTiles = numCols * numRows;
+        var rectSlice = 0, singleSlice = 1;
+        if (numTiles > 1) {
+          r.cond('NumTilesInPic > 1');
+          r.flag('pps_loop_filter_across_tiles_enabled_flag');
+          rectSlice = r.flag('pps_rect_slice_flag');
+          r.endBlock();
+        }
+        if (rectSlice) {
+          r.cond('pps_rect_slice_flag');
+          singleSlice = r.flag('pps_single_slice_per_subpic_flag');
+          r.endBlock();
+        }
+        var slices = [];
+        var numSlices = 1;
+        if (rectSlice && !singleSlice) {
+          r.cond('pps_rect_slice_flag && !pps_single_slice_per_subpic_flag');
+          numSlices = r.ue('pps_num_slices_in_pic_minus1') + 1;
+          var tileIdxDeltaPresent = 0;
+          if (numSlices > 1) {
+            tileIdxDeltaPresent = r.flag('pps_tile_idx_delta_present_flag');
+          }
+          var tileIdx = 0;
+          for (var si = 0; si < numSlices && si < 256; si++) {
+            var tileX = tileIdx % numCols;
+            var tileY = (tileIdx / numCols) | 0;
+            if (tileX >= numCols || tileY >= numRows) break;
+            var wTiles = 1, hTiles = 1;
+            if (si < numSlices - 1) {
+              if (tileX !== numCols - 1) {
+                r.cond('SliceTopLeftTileIdx[ i ] % NumTileColumns != NumTileColumns − 1');
+                wTiles = r.ue('pps_slice_width_in_tiles_minus1[' + si + ']') + 1;
+                r.endBlock();
+              }
+              if (tileY !== numRows - 1 && (tileIdxDeltaPresent || tileX === 0)) {
+                r.cond('SliceTopLeftTileIdx[ i ] / NumTileColumns != NumTileRows − 1 && ' +
+                       '( pps_tile_idx_delta_present_flag || ' +
+                       'SliceTopLeftTileIdx[ i ] % NumTileColumns == 0 )');
+                hTiles = r.ue('pps_slice_height_in_tiles_minus1[' + si + ']') + 1;
+                r.endBlock();
+              }
+            } else {
+              wTiles = numCols - tileX;
+              hTiles = numRows - tileY;
+            }
+            var numSlicesInTile = 1, pushedByTile = false;
+            if (wTiles === 1 && hTiles === 1) {
+              var numExpSlices = 0;
+              if (rowH[tileY] > 1) {
+                r.cond('RowHeightVal[ SliceTopLeftTileIdx[ i ] / NumTileColumns ] > 1');
+                numExpSlices = r.ue('pps_num_exp_slices_in_tile[' + si + ']');
+                r.endBlock();
+              }
+              if (numExpSlices > 0) {
+                r.cond('pps_num_exp_slices_in_tile[ ' + si + ' ] > 0');
+                var expHeights = [];
+                for (var j = 0; j < numExpSlices && j < 256; j++) {
+                  expHeights[j] = r.ue('pps_exp_slice_height_in_ctus_minus1[' + si +
+                                       '][' + j + ']') + 1;
+                }
+                var heights = expHeights.slice();
+                var leftH = rowH[tileY];
+                for (j = 0; j < heights.length; j++) leftH -= heights[j];
+                var uniSlice = heights[heights.length - 1] || 1;
+                while (leftH >= uniSlice && heights.length < 512) {
+                  heights.push(uniSlice);
+                  leftH -= uniSlice;
+                }
+                if (leftH > 0) heights.push(leftH);
+                numSlicesInTile = Math.max(heights.length, 1);
+                r.note('NumSlicesInTile[ ' + si + ' ] = ' + numSlicesInTile);
+                r.endBlock();
+                var yPos = rowBd[tileY] || 0;
+                for (j = 0; j < heights.length; j++) {
+                  slices.push({
+                    topLeftTile: tileIdx, wTiles: 1, hTiles: 1,
+                    ctbY0: yPos, ctbY1: yPos + heights[j], ctbs: []
+                  });
+                  yPos += heights[j];
+                }
+                pushedByTile = true;
+              }
+            }
+            if (!pushedByTile) {
+              slices.push({
+                topLeftTile: tileIdx, wTiles: wTiles, hTiles: hTiles, ctbs: []
+              });
+            }
+            if (si < numSlices - 1) {
+              if (tileIdxDeltaPresent) {
+                r.cond('pps_tile_idx_delta_present_flag');
+                var delta = r.se('pps_tile_idx_delta_val[' + si + ']');
+                r.endBlock();
+                tileIdx += delta;
+              } else {
+                tileIdx += wTiles;
+                if (tileIdx % numCols === 0) tileIdx += (hTiles - 1) * numCols;
+              }
+            }
+            if (numSlicesInTile > 1) si += numSlicesInTile - 1;
+          }
+          r.endBlock();
+          numSlices = slices.length;
+        } else {
+          if (!rectSlice) {
+            for (i = 0; i < numTiles; i++) {
+              slices.push({ topLeftTile: i, wTiles: 1, hTiles: 1, ctbs: [] });
+            }
+            numSlices = numTiles;
+          } else {
+            slices.push({ topLeftTile: 0, wTiles: numCols, hTiles: numRows, ctbs: [] });
+            numSlices = 1;
+          }
+        }
+        if (!rectSlice || singleSlice || numSlices > 1) {
+          r.cond('!pps_rect_slice_flag || pps_single_slice_per_subpic_flag || ' +
+                 'pps_num_slices_in_pic_minus1 > 0');
+          r.flag('pps_loop_filter_across_slices_enabled_flag');
+          r.endBlock();
+        }
+        r.endBlock();
+        /* CTU coverage per slice, used by NumEntryPoints in slice_header(). */
+        for (si = 0; si < slices.length; si++) {
+          var sl = slices[si];
+          var sx = sl.topLeftTile % numCols, sy = (sl.topLeftTile / numCols) | 0;
+          var x0 = colBd[sx] || 0, x1 = colBd[sx + sl.wTiles] || picWctbs;
+          var y0 = sl.ctbY0 != null ? sl.ctbY0 : (rowBd[sy] || 0);
+          var y1 = sl.ctbY1 != null ? sl.ctbY1 : (rowBd[sy + sl.hTiles] || picHctbs);
+          sl.ctbs = [];
+          for (var cy = y0; cy < y1 && sl.ctbs.length < 100000; cy++) {
+            for (var cx = x0; cx < x1; cx++) sl.ctbs.push(cy * picWctbs + cx);
+          }
+        }
+        info.tiles = true;
+        info.tileColumns = numCols;
+        info.tileRows = numRows;
+        info.numTiles = numTiles;
+        info.rectSlice = !!rectSlice;
+        info.numSlices = numSlices;
+        info.picWctbs = picWctbs;
+        info.picHctbs = picHctbs;
+        info.colBd = colBd;
+        info.rowBd = rowBd;
+        info.slices = slices;
+        info.singleSlicePerSubpic = !!singleSlice;
+      }
+      var subGeo = ctx && ctx.sps && ctx.sps.subpicGeo;
+      if (subGeo && subGeo.length > 1) {
+        var sPicW = ctx.sps.picWctbs || info.picWctbs || 1;
+        if (noPartition || (info.rectSlice && info.singleSlicePerSubpic)) {
+          slices = [];
+          for (var spi = 0; spi < subGeo.length; spi++) {
+            var sg = subGeo[spi];
+            var rec = {
+              ctbX0: sg.x, ctbX1: sg.x + sg.w, ctbY0: sg.y, ctbY1: sg.y + sg.h,
+              ctbs: [], subpic: spi
+            };
+            for (var yy = rec.ctbY0; yy < rec.ctbY1; yy++) {
+              for (var xx = rec.ctbX0; xx < rec.ctbX1; xx++) rec.ctbs.push(yy * sPicW + xx);
+            }
+            slices.push(rec);
+          }
+          info.slices = slices;
+          info.numSlices = slices.length;
+        }
+        var numInSub = [], idxForSlice = [];
+        for (spi = 0; spi < subGeo.length; spi++) numInSub[spi] = 0;
+        for (var sj = 0; sj < slices.length; sj++) {
+          var slc = slices[sj];
+          var firstAddr = (slc.ctbs && slc.ctbs.length) ? slc.ctbs[0]
+            : ((slc.ctbY0 || 0) * sPicW + (slc.ctbX0 || 0));
+          var fx = firstAddr % sPicW, fy = Math.floor(firstAddr / sPicW);
+          var sIdx = 0;
+          for (spi = 0; spi < subGeo.length; spi++) {
+            var g2 = subGeo[spi];
+            if (fx >= g2.x && fx < g2.x + g2.w && fy >= g2.y && fy < g2.y + g2.h) {
+              sIdx = spi;
+              break;
+            }
+          }
+          idxForSlice[sj] = sIdx;
+          numInSub[sIdx]++;
+        }
+        var lev = [], acc = 0;
+        for (spi = 0; spi < subGeo.length; spi++) {
+          lev[spi] = acc;
+          acc += numInSub[spi];
+        }
+        info.subpicIdxForSlice = idxForSlice;
+        info.numSlicesInSubpic = numInSub;
+        info.subpicLevelSliceIdx = lev;
+      }
       info.cabacInitPresent = r.flag('pps_cabac_init_present_flag');
-      r.ue('pps_num_ref_idx_default_active_minus1[0]');
-      r.ue('pps_num_ref_idx_default_active_minus1[1]');
-      r.flag('pps_rpl1_idx_present_flag');
+      info.defaultActive = [
+        r.ue('pps_num_ref_idx_default_active_minus1[0]') + 1,
+        r.ue('pps_num_ref_idx_default_active_minus1[1]') + 1
+      ];
+      info.rpl1IdxPresent = r.flag('pps_rpl1_idx_present_flag');
       info.weightedPred = r.flag('pps_weighted_pred_flag');
       info.weightedBipred = r.flag('pps_weighted_bipred_flag');
-      r.flag('pps_ref_wraparound_enabled_flag');
+      info.refWraparound = r.flag('pps_ref_wraparound_enabled_flag');
+      if (info.refWraparound) {
+        r.cond('pps_ref_wraparound_enabled_flag');
+        r.ue('pps_pic_width_minus_wraparound_offset');
+        r.endBlock();
+      }
       info.initQp = r.se('pps_init_qp_minus26') + 26;
       info.cuQpDeltaEnabled = r.flag('pps_cu_qp_delta_enabled_flag');
       if (r.flag('pps_chroma_tool_offsets_present_flag')) {
@@ -1026,7 +1632,11 @@
           for (i = 0; i < numQpLists && i < 32; i++) {
             r.se('pps_cb_qp_offset_list[' + i + ']');
             r.se('pps_cr_qp_offset_list[' + i + ']');
-            r.se('pps_joint_cbcr_qp_offset_list[' + i + ']');
+            if (info.jointCbcrQpOffsetPresent) {
+              r.cond('pps_joint_cbcr_qp_offset_present_flag');
+              r.se('pps_joint_cbcr_qp_offset_list[' + i + ']');
+              r.endBlock();
+            }
           }
           r.endBlock();
         }
@@ -1073,7 +1683,11 @@
       }
       info.pictureHeaderExtensionPresent = r.flag('pps_picture_header_extension_present_flag');
       info.sliceHeaderExtensionPresent = r.flag('pps_slice_header_extension_present_flag');
-      r.flag('pps_extension_flag');
+      if (r.flag('pps_extension_flag')) {
+        r.cond('pps_extension_flag');
+        while (r.bitsLeft() > 8) r.flag('pps_extension_data_flag');
+        r.endBlock();
+      }
       r.trailing('rbsp_trailing_bits()');
       info.incomplete = !!r.overrun;
       return { rows: r.rows, info: info };
@@ -1219,12 +1833,8 @@
     }
     if (pps.rplInfoInPh) {
       r.cond('pps_rpl_info_in_ph_flag');
-      r.group('ref_pic_lists()');
-      r.note('ref_pic_lists() inside picture_header_structure() is not decoded — ' +
-             'the remaining PH fields are omitted');
+      readRefPicLists(r, sps, pps, info);
       r.endBlock();
-      info.incomplete = true;
-      return info;
     }
     if (sps.partitionConstraintsOverride) {
       r.cond('sps_partition_constraints_override_enabled_flag');
@@ -1297,7 +1907,24 @@
         r.cond('sps_temporal_mvp_enabled_flag');
         info.temporalMvpEnabled = r.flag('ph_temporal_mvp_enabled_flag');
         if (info.temporalMvpEnabled && pps.rplInfoInPh) {
-          r.note('ph_collocated_* fields follow ref_pic_lists() and are omitted');
+          r.cond('ph_temporal_mvp_enabled_flag && pps_rpl_info_in_ph_flag');
+          var phE0 = info.rplInfo ? info.rplInfo.entries[0] : 0;
+          var phE1 = info.rplInfo ? info.rplInfo.entries[1] : 0;
+          var fromL0 = 1;
+          if (phE1 > 0) {
+            r.cond('num_ref_entries[ 1 ][ RplsIdx[ 1 ] ] > 0');
+            fromL0 = r.flag('ph_collocated_from_l0_flag');
+            r.endBlock();
+          }
+          if ((fromL0 && phE0 > 1) || (!fromL0 && phE1 > 1)) {
+            r.cond('( ph_collocated_from_l0_flag && ' +
+                   'num_ref_entries[ 0 ][ RplsIdx[ 0 ] ] > 1 ) || ' +
+                   '( !ph_collocated_from_l0_flag && ' +
+                   'num_ref_entries[ 1 ][ RplsIdx[ 1 ] ] > 1 )');
+            r.ue('ph_collocated_ref_idx');
+            r.endBlock();
+          }
+          r.endBlock();
         }
         r.endBlock();
       }
@@ -1314,11 +1941,8 @@
       if ((pps.weightedPred || pps.weightedBipred) && pps.wpInfoInPh) {
         r.cond('( pps_weighted_pred_flag || pps_weighted_bipred_flag ) && ' +
                'pps_wp_info_in_ph_flag');
-        r.group('pred_weight_table()');
-        r.note('pred_weight_table() inside the PH is not decoded');
+        readPredWeightTable(r, sps, pps, info.rplInfo, null);
         r.endBlock();
-        info.incomplete = true;
-        return info;
       }
       r.endBlock();
     }
@@ -1335,7 +1959,11 @@
     if (sps.sao && pps.saoInfoInPh) {
       r.cond('sps_sao_enabled_flag && pps_sao_info_in_ph_flag');
       r.flag('ph_sao_luma_enabled_flag');
-      if (chromaFormat !== 0) r.flag('ph_sao_chroma_enabled_flag');
+      if (chromaFormat !== 0) {
+        r.cond('sps_chroma_format_idc != 0');
+        r.flag('ph_sao_chroma_enabled_flag');
+        r.endBlock();
+      }
       r.endBlock();
     }
     if (pps.dbfInfoInPh) {
@@ -1343,16 +1971,24 @@
       if (r.flag('ph_deblocking_params_present_flag')) {
         r.cond('ph_deblocking_params_present_flag');
         var phDisabled = pps.deblockingDisabled;
-        if (!pps.deblockingDisabled) phDisabled = r.flag('ph_deblocking_filter_disabled_flag');
+        if (!pps.deblockingDisabled) {
+          r.cond('!pps_deblocking_filter_disabled_flag');
+          phDisabled = r.flag('ph_deblocking_filter_disabled_flag');
+          r.endBlock();
+        }
         if (!phDisabled) {
+          r.cond('!ph_deblocking_filter_disabled_flag');
           r.se('ph_luma_beta_offset_div2');
           r.se('ph_luma_tc_offset_div2');
           if (pps.chromaToolOffsetsPresent) {
+            r.cond('pps_chroma_tool_offsets_present_flag');
             r.se('ph_cb_beta_offset_div2');
             r.se('ph_cb_tc_offset_div2');
             r.se('ph_cr_beta_offset_div2');
             r.se('ph_cr_tc_offset_div2');
+            r.endBlock();
           }
+          r.endBlock();
         }
         r.endBlock();
       }
@@ -1414,28 +2050,46 @@
     info.interSliceAllowed = ph.interSliceAllowed;
     info.pocLsb = ph.pocLsb;
 
+    var numSub = sps.subpics || 1;
+    var subpicIdx = 0;
     if (sps.subpicPresent) {
       r.cond('sps_subpic_info_present_flag');
-      r.u('sh_subpic_id', sps.subpicIdLen || 0);
+      var shSubpicId = r.u('sh_subpic_id', sps.subpicIdLen || 0);
       r.endBlock();
+      var ids = (pps.subpicIds && pps.subpicIds.length === numSub) ? pps.subpicIds
+              : (sps.subpicIds || []);
+      var found = -1;
+      for (var qi = 0; qi < ids.length; qi++) {
+        if (ids[qi] === shSubpicId) { found = qi; break; }
+      }
+      subpicIdx = found >= 0 ? found : (shSubpicId < numSub ? shSubpicId : 0);
     }
     var numTiles = pps.numTiles || 1;
     var rect = !!pps.rectSlice;
+    var inSub = (pps.numSlicesInSubpic && pps.numSlicesInSubpic[subpicIdx] != null)
+              ? pps.numSlicesInSubpic[subpicIdx] : 1;
+    var numTilesInSub = numTiles;
     var sliceAddress = 0;
-    if ((rect && (pps.numSlicesInSubpic || 1) > 1) || (!rect && numTiles > 1)) {
+    if ((rect && inSub > 1) || (!rect && numTilesInSub > 1)) {
       r.cond('pps_rect_slice_flag ? NumSlicesInSubpic > 1 : NumTilesInPic > 1');
-      var addrBits = Math.max(1, Math.ceil(Math.log(numTiles) / Math.LN2));
+      var addrBits = Math.max(1,
+        Math.ceil(Math.log(rect ? inSub : numTilesInSub) / Math.LN2));
       sliceAddress = r.u('sh_slice_address', addrBits);
       r.endBlock();
     }
+    var globalSliceIdx = (rect && pps.subpicLevelSliceIdx &&
+                          pps.subpicLevelSliceIdx[subpicIdx] != null)
+      ? pps.subpicLevelSliceIdx[subpicIdx] + sliceAddress : sliceAddress;
     var extraShBits = sps.extraShBits || 0;
     if (extraShBits) {
       r.cond('NumExtraShBits > 0');
       for (var i = 0; i < extraShBits; i++) r.flag('sh_extra_bit[' + i + ']');
       r.endBlock();
     }
-    if (!rect && numTiles - sliceAddress > 1) {
+    if (!rect && numTilesInSub - sliceAddress > 1) {
+      r.cond('!pps_rect_slice_flag && NumTilesInPic − sh_slice_address > 1');
       r.ue('sh_num_tiles_in_slice_minus1');
+      r.endBlock();
     }
     var sliceType = 2;
     if (ph.interSliceAllowed) {
@@ -1460,20 +2114,47 @@
       }
       r.endBlock();
     }
-    if (ph.lmcsEnabled && !inlinePh) r.flag('sh_lmcs_used_flag');
-    if (sps.explicitScaling && ph.explicitScalingListEnabled && !inlinePh) {
-      r.flag('sh_explicit_scaling_list_used_flag');
+    if (ph.lmcsEnabled && !inlinePh) {
+      r.cond('ph_lmcs_enabled_flag && !sh_picture_header_in_slice_header_flag');
+      r.flag('sh_lmcs_used_flag');
+      r.endBlock();
     }
+    if (sps.explicitScaling && ph.explicitScalingListEnabled && !inlinePh) {
+      r.cond('ph_explicit_scaling_list_enabled_flag && !sh_picture_header_in_slice_header_flag');
+      r.flag('sh_explicit_scaling_list_used_flag');
+      r.endBlock();
+    }
+    var rplInfo = (pps.rplInfoInPh && ph.rplInfo) ? ph.rplInfo : null;
     if (!pps.rplInfoInPh && ((nalType !== 7 && nalType !== 8) || sps.idrRpl)) {
       r.cond('!pps_rpl_info_in_ph_flag && ( ( nal_unit_type != IDR_W_RADL && ' +
              'nal_unit_type != IDR_N_LP ) || sps_idr_rpl_present_flag )');
-      r.group('ref_pic_lists()');
-      r.note('ref_pic_lists() is not decoded — the remaining slice header fields are omitted');
+      rplInfo = readRefPicLists(r, sps, pps, info);
       r.endBlock();
-      info.incomplete = true;
-      return info;
     }
+    var numEntries = rplInfo ? rplInfo.entries : [0, 0];
+    var numRefIdxActive = [0, 0];
+    var refOverride = 0;
+    var defActive = pps.defaultActive || [1, 1];
     if (sliceType !== 2) {
+      if (numEntries[0] > 1 || (sliceType === 0 && numEntries[1] > 1)) {
+        r.cond('( sh_slice_type != I && num_ref_entries[ 0 ][ RplsIdx[ 0 ] ] > 1 ) || ' +
+               '( sh_slice_type == B && num_ref_entries[ 1 ][ RplsIdx[ 1 ] ] > 1 )');
+        refOverride = r.flag('sh_num_ref_idx_active_override_flag');
+        if (refOverride) {
+          if (numEntries[0] > 1) {
+            numRefIdxActive[0] = r.ue('sh_num_ref_idx_active_minus1[0]') + 1;
+          }
+          if (sliceType === 0 && numEntries[1] > 1) {
+            numRefIdxActive[1] = r.ue('sh_num_ref_idx_active_minus1[1]') + 1;
+          }
+        }
+        r.endBlock();
+      }
+      if (!refOverride) {
+        numRefIdxActive[0] = Math.min(numEntries[0], defActive[0]);
+        numRefIdxActive[1] = sliceType === 0 ? Math.min(numEntries[1], defActive[1]) : 0;
+      }
+      r.cond('sh_slice_type != I');
       if (pps.cabacInitPresent) {
         r.cond('pps_cabac_init_present_flag');
         r.flag('sh_cabac_init_flag');
@@ -1481,20 +2162,24 @@
       }
       if (ph.temporalMvpEnabled && !pps.rplInfoInPh) {
         r.cond('ph_temporal_mvp_enabled_flag && !pps_rpl_info_in_ph_flag');
-        if (sliceType === 0) r.flag('sh_collocated_from_l0_flag');
-        r.note('sh_collocated_ref_idx depends on NumRefIdxActive and is omitted');
+        var fromL0 = 1;
+        if (sliceType === 0) fromL0 = r.flag('sh_collocated_from_l0_flag');
+        if ((fromL0 && numRefIdxActive[0] > 1) || (!fromL0 && numRefIdxActive[1] > 1)) {
+          r.cond('( sh_collocated_from_l0_flag && NumRefIdxActive[ 0 ] > 1 ) || ' +
+                 '( !sh_collocated_from_l0_flag && NumRefIdxActive[ 1 ] > 1 )');
+          r.ue('sh_collocated_ref_idx');
+          r.endBlock();
+        }
         r.endBlock();
       }
       if (!pps.wpInfoInPh &&
           ((pps.weightedPred && sliceType === 1) || (pps.weightedBipred && sliceType === 0))) {
         r.cond('!pps_wp_info_in_ph_flag && ( ( pps_weighted_pred_flag && ' +
                'sh_slice_type == P ) || ( pps_weighted_bipred_flag && sh_slice_type == B ) )');
-        r.group('pred_weight_table()');
-        r.note('pred_weight_table() is not decoded — the remaining slice header fields are omitted');
+        readPredWeightTable(r, sps, pps, rplInfo, numRefIdxActive);
         r.endBlock();
-        info.incomplete = true;
-        return info;
       }
+      r.endBlock();
     }
     if (!pps.qpDeltaInfoInPh) {
       r.cond('!pps_qp_delta_info_in_ph_flag');
@@ -1520,7 +2205,11 @@
     if (sps.sao && !pps.saoInfoInPh) {
       r.cond('sps_sao_enabled_flag && !pps_sao_info_in_ph_flag');
       r.flag('sh_sao_luma_used_flag');
-      if (chromaFormat !== 0) r.flag('sh_sao_chroma_used_flag');
+      if (chromaFormat !== 0) {
+        r.cond('sps_chroma_format_idc != 0');
+        r.flag('sh_sao_chroma_used_flag');
+        r.endBlock();
+      }
       r.endBlock();
     }
     var deblockPresent = 0;
@@ -1532,7 +2221,11 @@
     if (deblockPresent) {
       r.cond('sh_deblocking_params_present_flag');
       var deblockDisabled = 0;
-      if (!pps.deblockingDisabled) deblockDisabled = r.flag('sh_deblocking_filter_disabled_flag');
+      if (!pps.deblockingDisabled) {
+        r.cond('!pps_deblocking_filter_disabled_flag');
+        deblockDisabled = r.flag('sh_deblocking_filter_disabled_flag');
+        r.endBlock();
+      }
       if (!deblockDisabled) {
         r.cond('!sh_deblocking_filter_disabled_flag');
         r.se('sh_luma_beta_offset_div2');
@@ -1585,13 +2278,53 @@
       for (i = 0; i < extLen && i < 256; i++) r.u('sh_slice_header_extension_data_byte[' + i + ']', 8);
       r.endBlock();
     }
-    if (sps.entropySync) {
-      r.cond('sps_entropy_coding_sync_enabled_flag');
-      r.group('sh_entry_point_offset[]');
-      r.note('entry point offsets depend on NumEntryPoints and are not decoded');
+    if (sps.entryPointsPresent) {
+      r.cond('sps_entry_point_offsets_present_flag');
+      var nEP = 0, epKnown = true;
+      var picW = pps.picWctbs || 0;
+      if (pps.slices && pps.slices[globalSliceIdx | 0]) {
+        var epCtbs = pps.slices[globalSliceIdx | 0].ctbs;
+        var epCols = pps.colBd, epRowsBd = pps.rowBd;
+        var colOf = function (x) {
+          var c = 0;
+          while (c + 1 < epCols.length && epCols[c + 1] <= x) c++;
+          return c;
+        };
+        var rowOf = function (y) {
+          var c = 0;
+          while (c + 1 < epRowsBd.length && epRowsBd[c + 1] <= y) c++;
+          return c;
+        };
+        for (i = 1; i < epCtbs.length; i++) {
+          var cy = Math.floor(epCtbs[i] / picW), py = Math.floor(epCtbs[i - 1] / picW);
+          var cx = epCtbs[i] % picW, px = epCtbs[i - 1] % picW;
+          if (colOf(cx) !== colOf(px) || rowOf(cy) !== rowOf(py) ||
+              (cy !== py && sps.entropySync)) {
+            nEP++;
+          }
+        }
+      } else if (pps.noPicPartition) {
+        if (sps.entropySync) {
+          var epCtu = sps.ctuSize || 64;
+          var epRows = Math.ceil((pps.height || 0) / epCtu) || 1;
+          nEP = epRows > 1 ? epRows - 1 : 0;
+        }
+      } else {
+        epKnown = false;
+      }
+      if (!epKnown) {
+        r.note('NumEntryPoints cannot be derived for this sub-picture mapping — ' +
+               'the remaining slice header is omitted');
+        r.endBlock();
+        info.incomplete = true;
+        return info;
+      }
+      var epLen = r.ue('sh_entry_offset_len_minus1') + 1;
+      for (i = 0; i < nEP && i < 4096; i++) {
+        r.u('sh_entry_point_offset_minus1[' + i + ']', epLen);
+      }
+      r.note('NumEntryPoints = ' + nEP);
       r.endBlock();
-      info.incomplete = true;
-      return info;
     }
     r.group('byte_alignment()');
     r.flag('byte_alignment_bit_equal_to_one');
@@ -2131,7 +2864,7 @@
       tables.push(syn('decoding_capability_information_rbsp()', 'NAL unit type 13 — DCI',
                       headerRows.concat(body.rows)));
     } else if (type === 16) {
-      body = parsePPS(rbsp, base);
+      body = parsePPS(rbsp, base, ctx);
       info.kind = 'pps';
       Object.assign(info, body.info);
       tables.push(syn('pps_pic_parameter_set_rbsp()', 'NAL unit type 16 — Picture Parameter Set',
