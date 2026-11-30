@@ -247,8 +247,17 @@
     r.note((f.interlaced ? 'interlaced source allowed' : 'progressive source only') + ', ' +
            (f.frameOnly ? 'frames only' : 'fields allowed') + ', ' +
            (f.nonPacked ? 'no packed frames' : 'packed frames allowed'));
+    /** "general_profile_idc == 4 || general_profile_compatibility_flag[ 4 ] || …" */
+    function idcCond(list) {
+      var terms = [];
+      for (var q = 0; q < list.length; q++) {
+        terms.push(pn('profile_idc') + ' == ' + list[q]);
+        terms.push(pn('profile_compatibility_flag') + '[ ' + list[q] + ' ]');
+      }
+      return terms.join(' || ');
+    }
     if (hasConstraintBits(idc, compat)) {
-      r.cond('hasConstraintBits( profile_idc, compatibility )');
+      r.cond(idcCond([4, 5, 6, 7, 8, 9, 10, 11]));
       f.max12 = r.flag(pn('max_12bit_constraint_flag'));
       f.max10 = r.flag(pn('max_10bit_constraint_flag'));
       f.max8 = r.flag(pn('max_8bit_constraint_flag'));
@@ -259,7 +268,7 @@
       f.onePicture = r.flag(pn('one_picture_only_constraint_flag'));
       f.lowerBitRate = r.flag(pn('lower_bit_rate_constraint_flag'));
       if (has14BitFlag(idc, compat)) {
-        r.cond('has14BitFlag( profile_idc, compatibility )');
+        r.cond(idcCond([5, 9, 10, 11]));
         f.max14 = r.flag(pn('max_14bit_constraint_flag'));
         r.u(pn('reserved_zero_33bits'), 33);
         r.endBlock();
@@ -276,15 +285,34 @@
       r.note(bits.length || f.intra ? (f.intra ? 'intra only, ' : '') + (bits.join(', ') || 'no depth/rate limit')
                                      : 'no depth/rate limit');
       r.endBlock();
+    } else if (idc === 2 || bitAt(compat, 2, 32)) {
+      // Main 10 codes 7 reserved bits + one_picture_only + 35 reserved bits
+      // in place of the 43-bit constraint block (still 43 bits in total).
+      r.cond(idcCond([2]));
+      r.u(pn('reserved_zero_7bits'), 7);
+      f.onePicture = r.flag(pn('one_picture_only_constraint_flag'));
+      r.u(pn('reserved_zero_35bits'), 35);
+      r.endBlock();
     } else {
       r.u(pn('reserved_zero_43bits'), 43);
     }
-    // general_inbld_flag is present for the defined profiles (1..11), otherwise
-    // the bit is reserved_zero_bit — both are one bit, so parsing stays aligned.
-    var known = (idc >= 1 && idc <= 11);
-    if (!known) for (var j = 1; j <= 11; j++) if (bitAt(compat, j, 32)) known = true;
-    if (known) r.flag(pn('inbld_flag'));
-    else r.u(pn('reserved_zero_bit'), 1);
+    // general_inbld_flag is present for profiles 1..5, 9 and 11 (or a
+    // compatibility flag naming one of them); all other profiles carry
+    // general_reserved_zero_bit — both are one bit, so parsing stays aligned.
+    var inbldProfiles = [1, 2, 3, 4, 5, 9, 11];
+    var inbld = inbldProfiles.indexOf(idc) >= 0;
+    if (!inbld) {
+      for (var j = 0; j < inbldProfiles.length; j++) {
+        if (bitAt(compat, inbldProfiles[j], 32)) inbld = true;
+      }
+    }
+    if (inbld) {
+      r.cond(idcCond(inbldProfiles));
+      r.flag(pn('inbld_flag'));
+      r.endBlock();
+    } else {
+      r.u(pn('reserved_zero_bit'), 1);
+    }
     r.note(profileNote(idc, f));
     if (store && info) {
       info.generalProfileSpace = space;
@@ -303,26 +331,40 @@
    */
   function profileTierLevel(r, profilePresent, maxSub, info) {
     maxSub = Math.max(0, Math.min(maxSub | 0, 7));
-    r.depth++;
     r.group('profile_tier_level( profilePresentFlag = ' + (profilePresent ? 1 : 0) +
             ', maxNumSubLayersMinus1 = ' + maxSub + ' )');
-    if (profilePresent) readProfileBlock(r, null, info, true);
+    r.depth++;
+    if (profilePresent) {
+      r.cond('profilePresentFlag');
+      readProfileBlock(r, null, info, true);
+      r.endBlock();
+    }
     var lvl = r.u('general_level_idc', 8);
     var lim = LEVELS[lvl];
     r.note('Level ' + levelName(lvl) + ', ' + tierName(info && info.generalTierFlag) +
            (lim && lim.lumaPs ? ', max ' + lim.lumaPs + ' luma samples/pic' : ''));
     if (info) { info.levelIdc = lvl; info.level = levelName(lvl); }
     var subProfile = [], subLevel = [], i;
+    r.group('for( i = 0; i < maxNumSubLayersMinus1; i++ ) {');
+    r.depth++;
     for (i = 0; i < maxSub; i++) {
       subProfile[i] = r.flag('sub_layer_profile_present_flag[' + i + ']');
       subLevel[i] = r.flag('sub_layer_level_present_flag[' + i + ']');
     }
+    r.endBlock();
     // reserved_zero_2bits only follows when at least one sub-layer is
     // signalled; with maxNumSubLayersMinus1 == 0 the level_idc is already the
     // last field of the structure.
     if (maxSub > 0) {
+      r.cond('maxNumSubLayersMinus1 > 0');
+      r.group('for( i = maxNumSubLayersMinus1; i < 8; i++ ) {');
+      r.depth++;
       for (i = maxSub; i < 8; i++) r.u('reserved_zero_2bits[' + i + ']', 2);
+      r.endBlock();
+      r.endBlock();
     }
+    r.group('for( i = 0; i < maxNumSubLayersMinus1; i++ ) {');
+    r.depth++;
     for (i = 0; i < maxSub; i++) {
       if (subProfile[i]) {
         r.cond('sub_layer_profile_present_flag[ ' + i + ' ]');
@@ -336,17 +378,41 @@
         r.endBlock();
       }
     }
-    r.depth--;
+    r.endBlock();
+    r.endBlock();
   }
 
   /* ======================================================================
    * hrd_parameters()  —  H.265 §E.2.2
    * ====================================================================*/
 
-  function hrdParameters(r, commonPresent, maxSub, info) {
+  /** sub_layer_hrd_parameters( subLayerId ) — H.265 §E.2.3 */
+  function subLayerHrdParameters(r, subLayerId, cpbCnt, subPic) {
+    r.group('sub_layer_hrd_parameters( ' + subLayerId + ' )' +
+            (cpbCnt > 32 ? ' — first 32 of ' + cpbCnt + ' CPBs' : ''));
     r.depth++;
+    r.group('for( i = 0; i < CpbCnt; i++ ) {', 'CpbCnt = cpb_cnt_minus1[ ' + subLayerId + ' ] + 1 = ' + cpbCnt);
+    r.depth++;
+    var cap = Math.min(cpbCnt, 32);
+    for (var c = 0; c < cap; c++) {
+      r.ue('bit_rate_value_minus1[' + c + ']');
+      r.ue('cpb_size_value_minus1[' + c + ']');
+      if (subPic) {
+        r.cond('sub_pic_hrd_params_present_flag');
+        r.ue('cpb_size_du_value_minus1[' + c + ']');
+        r.ue('bit_rate_du_value_minus1[' + c + ']');
+        r.endBlock();
+      }
+      r.flag('cbr_flag[' + c + ']');
+    }
+    r.endBlock();
+    r.endBlock();
+  }
+
+  function hrdParameters(r, commonPresent, maxSub, info) {
     r.group('hrd_parameters( commonInfPresentFlag = ' + (commonPresent ? 1 : 0) +
             ', maxNumSubLayersMinus1 = ' + maxSub + ' )');
+    r.depth++;
     var nalHrd = 0, vclHrd = 0, subPic = 0;
     if (commonPresent) {
       r.cond('commonInfPresentFlag');
@@ -365,7 +431,11 @@
         }
         r.u('bit_rate_scale', 4);
         r.u('cpb_size_scale', 4);
-        if (subPic) r.u('cpb_size_du_scale', 4);
+        if (subPic) {
+          r.cond('sub_pic_hrd_params_present_flag');
+          r.u('cpb_size_du_scale', 4);
+          r.endBlock();
+        }
         r.u('initial_cpb_removal_delay_length_minus1', 5);
         r.u('au_cpb_removal_delay_length_minus1', 5);
         r.u('dpb_output_delay_length_minus1', 5);
@@ -374,6 +444,8 @@
       if (info) { info.nalHrd = !!nalHrd; info.vclHrd = !!vclHrd; }
       r.endBlock();
     }
+    r.group('for( i = 0; i <= maxNumSubLayersMinus1; i++ ) {');
+    r.depth++;
     for (var i = 0; i <= maxSub && i < 8; i++) {
       var fixedGeneral = r.flag('fixed_pic_rate_general_flag[' + i + ']');
       var fixed = fixedGeneral;
@@ -382,15 +454,20 @@
         fixed = r.flag('fixed_pic_rate_within_cvs_flag[' + i + ']');
         r.endBlock();
       }
-      var cpbCnt = 0;
+      // cpb_cnt_minus1 is inferred to 0 when low_delay_hrd_flag is 1, so the
+      // CPB count is never zero even when the field is absent.
+      var cpbCnt = 1;
       var lowDelay = 0;
       if (fixed) {
-        r.cond('fixed_pic_rate[ ' + i + ' ]');
+        r.cond('fixed_pic_rate_within_cvs_flag[ ' + i + ' ]');
         var dur = r.ue('elemental_duration_in_tc_minus1[' + i + ']');
         r.note('elemental duration = ' + (dur + 1));
         r.endBlock();
       } else {
+        r.group('else {');
+        r.depth++;
         lowDelay = r.flag('low_delay_hrd_flag[' + i + ']');
+        r.endBlock();
       }
       if (!lowDelay) {
         r.cond('!low_delay_hrd_flag[ ' + i + ' ]');
@@ -398,30 +475,19 @@
         r.note(cpbCnt + ' CPB' + (cpbCnt === 1 ? '' : 's'));
         r.endBlock();
       }
-      // sub_layer_hrd_parameters( i ) — only when the common flags ask for it.
-      if (nalHrd || vclHrd) {
-        var cap = Math.min(cpbCnt, 32);
-        if (cap > 0) {
-          r.cond('nal_hrd_parameters_present_flag || vcl_hrd_parameters_present_flag');
-          r.group('sub_layer_hrd_parameters( ' + i + ' )' + (cpbCnt > cap ? ' — first ' + cap + ' of ' + cpbCnt : ''));
-          for (var c = 0; c < cap; c++) {
-            r.ue('bit_rate_value_minus1[' + i + '][' + c + ']');
-            r.ue('cpb_size_value_minus1[' + i + '][' + c + ']');
-            if (subPic) {
-              r.cond('sub_pic_hrd_params_present_flag');
-              r.ue('cpb_size_du_value_minus1[' + i + '][' + c + ']');
-              r.ue('bit_rate_du_value_minus1[' + i + '][' + c + ']');
-              r.endBlock();
-            }
-            r.flag('cbr_flag[' + i + '][' + c + ']');
-          }
-          r.endBlock();
-        } else if (subPic) {
-          /* no CPB entries — nothing to read */
-        }
+      if (nalHrd) {
+        r.cond('nal_hrd_parameters_present_flag');
+        subLayerHrdParameters(r, i, cpbCnt, subPic);
+        r.endBlock();
+      }
+      if (vclHrd) {
+        r.cond('vcl_hrd_parameters_present_flag');
+        subLayerHrdParameters(r, i, cpbCnt, subPic);
+        r.endBlock();
       }
     }
-    r.depth--;
+    r.endBlock();
+    r.endBlock();
   }
 
   /* ======================================================================
@@ -429,18 +495,24 @@
    * ====================================================================*/
 
   function scalingListData(r) {
-    r.depth++;
     r.group('scaling_list_data()');
+    r.depth++;
+    r.group('for( sizeId = 0; sizeId < 4; sizeId++ ) {');
+    r.depth++;
     for (var sizeId = 0; sizeId < 4; sizeId++) {
-      var matrices = sizeId === 3 ? 2 : 6;
-      for (var matrixId = 0; matrixId < matrices; matrixId++) {
+      // The inner loop steps by 3 for sizeId == 3, so matrixId is 0 and 3.
+      var step = sizeId === 3 ? 3 : 1;
+      r.group('for( matrixId = 0; matrixId < 6; matrixId += ( sizeId == 3 ) ? 3 : 1 ) {');
+      r.depth++;
+      for (var matrixId = 0; matrixId < 6; matrixId += step) {
         var pred = r.flag('scaling_list_pred_mode_flag[' + sizeId + '][' + matrixId + ']');
         if (!pred) {
           r.cond('!scaling_list_pred_mode_flag[ ' + sizeId + ' ][ ' + matrixId + ' ]');
           r.ue('scaling_list_pred_matrix_id_delta[' + sizeId + '][' + matrixId + ']');
           r.endBlock();
         } else {
-          r.cond('scaling_list_pred_mode_flag[ ' + sizeId + ' ][ ' + matrixId + ' ]');
+          r.group('else {');
+          r.depth++;
           var nextCoef = 8;
           var coefNum = Math.min(64, 1 << (4 + (sizeId << 1)));
           if (sizeId > 1) {
@@ -450,16 +522,22 @@
             r.note('DC coefficient = ' + nextCoef);
             r.endBlock();
           }
+          r.group('for( i = 0; i < coefNum; i++ ) {',
+                  'coefNum = Min( 64, 1 << ( 4 + ( sizeId << 1 ) ) ) = ' + coefNum);
+          r.depth++;
           for (var i = 0; i < coefNum; i++) {
-            var d = r.se('scaling_list_delta_coef[' + sizeId + '][' + matrixId + '][' + i + ']');
+            var d = r.se('scaling_list_delta_coef');
             nextCoef = (nextCoef + d + 256) % 256;
           }
-          r.note('reconstructed to ' + nextCoef + ' (+deltas, ' + coefNum + ' coefficients)');
+          r.note('reconstructed to ' + nextCoef + ' (' + coefNum + ' coefficients)');
+          r.endBlock();
           r.endBlock();
         }
       }
+      r.endBlock();
     }
-    r.depth--;
+    r.endBlock();
+    r.endBlock();
   }
 
   /* ======================================================================
@@ -467,8 +545,8 @@
    * ====================================================================*/
 
   function vuiParameters(r, info, maxSub) {
-    r.depth++;
     r.group('vui_parameters()');
+    r.depth++;
     if (r.flag('aspect_ratio_info_present_flag')) {
       r.cond('aspect_ratio_info_present_flag');
       var ar = r.u('aspect_ratio_idc', 8);
@@ -555,20 +633,18 @@
     }
     if (r.flag('bitstream_restriction_flag')) {
       r.cond('bitstream_restriction_flag');
-      r.group('bitstream_restriction()');
       var tileFixed = r.flag('tiles_fixed_structure_flag');
       r.note(tileFixed ? 'tile structure is fixed for the whole CVS' : '');
       r.flag('motion_vectors_over_pic_boundaries_flag');
       r.flag('restricted_ref_pic_lists_flag');
       r.ue('min_spatial_segmentation_idc');
-      var mbp = r.ue('max_bytes_per_pic_denom');
+      r.ue('max_bytes_per_pic_denom');
       r.ue('max_bits_per_min_cu_denom');
       r.ue('log2_max_mv_length_horizontal');
       r.ue('log2_max_mv_length_vertical');
-      r.note('max bytes per picture = 1/' + (1 << Math.min(mbp, 16)) + ' of the picture size');
       r.endBlock();
     }
-    r.depth--;
+    r.endBlock();
   }
 
   /* ======================================================================
@@ -581,20 +657,24 @@
    * @param {Array}  deltaArr NumDeltaPocs[] of the previous sets (may be null)
    * @returns {number} the number of delta POCs of this set (best effort)
    */
-  function stRefPicSet(r, idx, numSets, deltaArr) {
-    r.depth++;
+  function stRefPicSet(r, idx, numSets, deltaArr, usedArr) {
     r.group('st_ref_pic_set( stRpsIdx = ' + idx + ' )');
+    r.depth++;
     var interPred = 0;
+    var usedCount = 0;
     if (idx !== 0) {
       r.cond('stRpsIdx != 0');
-      interPred = r.flag('inter_ref_pic_set_prediction_flag[' + idx + ']');
+      interPred = r.flag('inter_ref_pic_set_prediction_flag');
       r.note(interPred ? 'predicted from an earlier set' : 'explicitly coded');
       r.endBlock();
     }
     var numDelta = 0;
     if (interPred) {
-      r.cond('inter_ref_pic_set_prediction_flag[ ' + idx + ' ]');
-      var deltaIdx = 0;
+      r.cond('inter_ref_pic_set_prediction_flag');
+      // delta_idx_minus1 is only coded when stRpsIdx equals
+      // num_short_term_ref_pic_sets; otherwise it is inferred to be 0, so the
+      // reference set is always the one immediately before (RefRpsIdx = idx-1).
+      var deltaIdx = 1;
       if (idx === numSets) {
         r.cond('stRpsIdx == num_short_term_ref_pic_sets');
         deltaIdx = r.ue('delta_idx_minus1') + 1;
@@ -615,14 +695,23 @@
       } else {
         flags = Math.min(refCount, 64);
       }
+      r.group('for( j = 0; j <= NumDeltaPocs[ ' + refIdx + ' ]; j++ ) {');
+      r.depth++;
       for (var j = 0; j <= flags && r.bitsLeft() > 0; j++) {
         var used = r.flag('used_by_curr_pic_flag[' + j + ']');
-        if (used) numDelta++;
-        else if (r.flag('use_delta_flag[' + j + ']')) numDelta++;
+        if (used) {
+          numDelta++;
+          usedCount++;
+        } else {
+          r.cond('!used_by_curr_pic_flag[ ' + j + ' ]');
+          if (r.flag('use_delta_flag[' + j + ']')) numDelta++;
+          r.endBlock();
+        }
       }
       r.endBlock();
+      r.endBlock();
     } else {
-      r.group('else  /* !inter_ref_pic_set_prediction_flag */');
+      r.group('else {');
       r.depth++;
       var numNeg = r.ue('num_negative_pics');
       var numPos = r.ue('num_positive_pics');
@@ -635,19 +724,26 @@
       if (maxNeg !== numNeg || maxPos !== numPos) r.note('counts clamped to the remaining bits');
       r.note(numNeg + ' negative / ' + numPos + ' positive pictures');
       var i;
+      r.group('for( i = 0; i < num_negative_pics; i++ ) {');
+      r.depth++;
       for (i = 0; i < maxNeg; i++) {
         r.ue('delta_poc_s0_minus1[' + i + ']');
-        if (r.flag('used_by_curr_pic_s0_flag[' + i + ']')) numDelta++;
+        if (r.flag('used_by_curr_pic_s0_flag[' + i + ']')) usedCount++;
       }
+      r.endBlock();
+      r.group('for( i = 0; i < num_positive_pics; i++ ) {');
+      r.depth++;
       for (i = 0; i < maxPos; i++) {
         r.ue('delta_poc_s1_minus1[' + i + ']');
-        if (r.flag('used_by_curr_pic_s1_flag[' + i + ']')) numDelta++;
+        if (r.flag('used_by_curr_pic_s1_flag[' + i + ']')) usedCount++;
       }
-      numDelta = 0;
-      for (i = 0; i < maxNeg; i++) numDelta += 0;   // (counted above, kept explicit)
+      r.endBlock();
+      // NumDeltaPocs[ stRpsIdx ] = NumNegativePics + NumPositivePics.
+      numDelta = maxNeg + maxPos;
       r.endBlock();
     }
-    r.depth--;
+    r.endBlock();
+    if (usedArr) usedArr[idx] = usedCount;
     return numDelta;
   }
 
@@ -671,23 +767,33 @@
       profileTierLevel(r, 1, maxSub, info);
 
       var ordering = r.flag('vps_sub_layer_ordering_info_present_flag');
+      r.group('for( i = ( vps_sub_layer_ordering_info_present_flag ? 0 : vps_max_sub_layers_minus1 ); ' +
+              'i <= vps_max_sub_layers_minus1; i++ ) {');
+      r.depth++;
       for (var i = (ordering ? 0 : maxSub); i <= maxSub && i < 8; i++) {
         var bufs = r.ue('vps_max_dec_pic_buffering_minus1[' + i + ']') + 1;
         r.note(bufs + ' picture buffers');
         r.ue('vps_max_num_reorder_pics[' + i + ']');
         r.ue('vps_max_latency_increase_plus1[' + i + ']');
       }
+      r.endBlock();
       var maxLayerId = r.u('vps_max_layer_id', 6);
       info.maxLayerId = maxLayerId;
       var numLayerSets = r.ue('vps_num_layer_sets_minus1');
       var sets = Math.min(numLayerSets, Math.floor(r.bitsLeft() / Math.max(1, maxLayerId + 1)));
       sets = Math.min(sets, 64);
       if (numLayerSets > 0 && sets !== numLayerSets) r.note('layer sets clamped to ' + sets);
+      r.group('for( i = 1; i <= vps_num_layer_sets_minus1; i++ ) {');
+      r.depth++;
+      r.group('for( j = 0; j <= vps_max_layer_id; j++ ) {');
+      r.depth++;
       for (var s = 1; s <= sets; s++) {
         for (var j = 0; j <= maxLayerId && j < 64; j++) {
           r.flag('layer_id_included_flag[' + s + '][' + j + ']');
         }
       }
+      r.endBlock();
+      r.endBlock();
       if (r.flag('vps_timing_info_present_flag')) {
         r.cond('vps_timing_info_present_flag');
         r.u('vps_num_units_in_tick', 32);
@@ -700,19 +806,30 @@
         }
         var numHrd = r.ue('vps_num_hrd_parameters');
         var hrdCnt = Math.min(numHrd, 64);
+        r.group('for( i = 0; i < vps_num_hrd_parameters; i++ ) {');
+        r.depth++;
         for (var h = 0; h < hrdCnt; h++) {
           r.ue('hrd_layer_set_idx[' + h + ']');
-          var cprms = h > 0 ? r.flag('cprms_present_flag[' + h + ']') : 1;
+          var cprms = 1;
+          if (h > 0) {
+            r.cond('i > 0');
+            cprms = r.flag('cprms_present_flag[' + h + ']');
+            r.endBlock();
+          }
           hrdParameters(r, cprms, maxSub, info);
         }
+        r.endBlock();
         if (numHrd > hrdCnt) r.note('HRD entries clamped to ' + hrdCnt);
         r.endBlock();
       }
       if (r.flag('vps_extension_flag')) {
         r.cond('vps_extension_flag');
+        r.group('while( more_rbsp_data() ) {');
+        r.depth++;
         var n = 0;
         while (r.bitsLeft() > 8 && n++ < 256) r.flag('vps_extension_data_flag');
-        r.note('extension data ignored (' + n + ' bits)');
+        if (n) r.note('extension data ignored (' + n + ' bits)');
+        r.endBlock();
         r.endBlock();
       }
       r.trailing('rbsp_trailing_bits()');
@@ -777,6 +894,9 @@
 
       var ordering = r.flag('sps_sub_layer_ordering_info_present_flag');
       info.dpb = [];
+      r.group('for( i = ( sps_sub_layer_ordering_info_present_flag ? 0 : sps_max_sub_layers_minus1 ); ' +
+              'i <= sps_max_sub_layers_minus1; i++ ) {');
+      r.depth++;
       for (var i = (ordering ? 0 : maxSub); i <= maxSub && i < 8; i++) {
         var bufs = r.ue('sps_max_dec_pic_buffering_minus1[' + i + ']') + 1;
         var reorder = r.ue('sps_max_num_reorder_pics[' + i + ']');
@@ -785,6 +905,7 @@
         r.note(bufs + ' pictures in the DPB, ' + reorder + ' reordered' +
                (latency ? ', latency +' + (latency - 1) : ''));
       }
+      r.endBlock();
 
       var log2MinCb = r.ue('log2_min_luma_coding_block_size_minus3') + 3;
       var diffCb = r.ue('log2_diff_max_min_luma_coding_block_size');
@@ -831,9 +952,13 @@
       var maxSets = Math.min(numStrps, Math.floor(r.bitsLeft() / 2) + 1, 64);
       if (maxSets !== numStrps) r.note('RPS count clamped to ' + maxSets);
       info.deltaPocs = [];
+      info.usedByCurr = [];
+      r.group('for( i = 0; i < num_short_term_ref_pic_sets; i++ ) {');
+      r.depth++;
       for (var s = 0; s < maxSets; s++) {
-        info.deltaPocs[s] = stRefPicSet(r, s, numStrps, info.deltaPocs);
+        info.deltaPocs[s] = stRefPicSet(r, s, numStrps, info.deltaPocs, info.usedByCurr);
       }
+      r.endBlock();
       info.longTermRefPicsPresent = r.flag('long_term_ref_pics_present_flag');
       if (info.longTermRefPicsPresent) {
         r.cond('long_term_ref_pics_present_flag');
@@ -841,11 +966,18 @@
         info.numLongTermRefPicsSps = numLt;
         var ltCnt = Math.min(numLt, Math.floor(r.bitsLeft() / (info.log2MaxPocLsb + 1)) + 1, 32);
         if (ltCnt !== numLt) r.note('long-term count clamped to ' + ltCnt);
+        info.ltUsedSps = 0;
+        info.ltUsedFlags = [];
+        r.group('for( i = 0; i < num_long_term_ref_pics_sps; i++ ) {');
+        r.depth++;
         for (var l = 0; l < ltCnt; l++) {
           r.uv('lt_ref_pic_poc_lsb_sps[' + l + ']', info.log2MaxPocLsb,
                'u(v), v = log2_max_pic_order_cnt_lsb_minus4 + 4 = ' + info.log2MaxPocLsb);
-          r.flag('used_by_curr_pic_lt_sps_flag[' + l + ']');
+          var ltUse = r.flag('used_by_curr_pic_lt_sps_flag[' + l + ']');
+          info.ltUsedFlags.push(ltUse);
+          if (ltUse) info.ltUsedSps++;
         }
+        r.endBlock();
         r.endBlock();
       }
       info.temporalMvpEnabled = r.flag('sps_temporal_mvp_enabled_flag');
@@ -857,28 +989,45 @@
         r.endBlock();
       }
 
-      // Optional extension tail (only present when more RBSP data follows).
-      if (r.bitsLeft() > 8) {
-        r.depth++;
-        r.group('sps extension tail (more_rbsp_data())');
-        var ext = r.flag('sps_extension_present_flag');
-        info.extensionPresent = ext;
-        if (ext) {
-          r.cond('sps_extension_present_flag');
-          var rangeExt = r.flag('sps_range_extension_flag');
-          var multiExt = r.flag('sps_multilayer_extension_flag');
-          var ext3d = r.flag('sps_3d_extension_flag');
-          var sccExt = r.flag('sps_scc_extension_flag');
-          r.u('sps_extension_4bits', 4);
-          if (rangeExt || multiExt || ext3d || sccExt) {
-            r.note('SPS extensions present (' +
-                   [rangeExt ? 'range' : null, multiExt ? 'multilayer' : null,
-                    ext3d ? '3d' : null, sccExt ? 'scc' : null].filter(Boolean).join(', ') +
-                   ') — extension bodies are not parsed');
-          }
+      // sps_extension_present_flag is always present in a conforming SPS.
+      var ext = r.flag('sps_extension_present_flag');
+      info.extensionPresent = ext;
+      if (ext) {
+        r.cond('sps_extension_present_flag');
+        var rangeExt = r.flag('sps_range_extension_flag');
+        var multiExt = r.flag('sps_multilayer_extension_flag');
+        var ext3d = r.flag('sps_3d_extension_flag');
+        var sccExt = r.flag('sps_scc_extension_flag');
+        r.u('sps_extension_4bits', 4);
+        r.endBlock();
+        if (rangeExt) {
+          r.cond('sps_range_extension_flag');
+          r.flag('transform_skip_rotation_enabled_flag');
+          r.flag('transform_skip_context_enabled_flag');
+          r.flag('implicit_rdpcm_enabled_flag');
+          r.flag('explicit_rdpcm_enabled_flag');
+          r.flag('extended_precision_processing_flag');
+          r.flag('intra_smoothing_disabled_flag');
+          r.flag('high_precision_offsets_enabled_flag');
+          r.flag('persistent_rice_adaptation_enabled_flag');
+          r.flag('cabac_bypass_alignment_enabled_flag');
           r.endBlock();
         }
-        r.depth--;
+        if (multiExt) {
+          r.cond('sps_multilayer_extension_flag');
+          r.note('Annex F — not parsed');
+          r.endBlock();
+        }
+        if (ext3d) {
+          r.cond('sps_3d_extension_flag');
+          r.note('Annex I — not parsed');
+          r.endBlock();
+        }
+        if (sccExt) {
+          r.cond('sps_scc_extension_flag');
+          r.note('SCC extension — not parsed');
+          r.endBlock();
+        }
       }
       r.trailing('rbsp_trailing_bits()');
       return { rows: r.rows, info: info };
@@ -936,9 +1085,15 @@
         if (!uniform) {
           r.cond('!uniform_spacing_flag');
           var cc = Math.min(cols - 1, Math.floor(r.bitsLeft() / 8) + 1, 64);
+          r.group('for( i = 0; i < num_tile_columns_minus1; i++ ) {');
+          r.depth++;
           for (var c = 0; c < cc; c++) r.ue('column_width_minus1[' + c + ']');
+          r.endBlock();
           var rc = Math.min(rows - 1, Math.floor(r.bitsLeft() / 8) + 1, 64);
+          r.group('for( i = 0; i < num_tile_rows_minus1; i++ ) {');
+          r.depth++;
           for (var w = 0; w < rc; w++) r.ue('row_height_minus1[' + w + ']');
+          r.endBlock();
           r.endBlock();
         }
         r.flag('loop_filter_across_tiles_enabled_flag');
@@ -970,27 +1125,59 @@
       info.log2ParallelMergeLevel = r.ue('log2_parallel_merge_level_minus2') + 2;
       info.sliceSegmentHeaderExtensionPresent = r.flag('slice_segment_header_extension_present_flag');
 
-      if (r.bitsLeft() > 8) {
-        r.depth++;
-        r.group('pps extension tail (more_rbsp_data())');
-        var ext = r.flag('pps_extension_present_flag');
-        info.extensionPresent = ext;
-        if (ext) {
-          r.cond('pps_extension_present_flag');
-          var rangeExt = r.flag('pps_range_extension_flag');
-          var multiExt = r.flag('pps_multilayer_extension_flag');
-          var ext3d = r.flag('pps_3d_extension_flag');
-          var sccExt = r.flag('pps_scc_extension_flag');
-          r.u('pps_extension_4bits', 4);
-          if (rangeExt || multiExt || ext3d || sccExt) {
-            r.note('PPS extensions present (' +
-                   [rangeExt ? 'range' : null, multiExt ? 'multilayer' : null,
-                    ext3d ? '3d' : null, sccExt ? 'scc' : null].filter(Boolean).join(', ') +
-                   ') — extension bodies are not parsed');
+      // pps_extension_present_flag is always present in a conforming PPS.
+      var ext = r.flag('pps_extension_present_flag');
+      info.extensionPresent = ext;
+      if (ext) {
+        r.cond('pps_extension_present_flag');
+        var rangeExt = r.flag('pps_range_extension_flag');
+        var multiExt = r.flag('pps_multilayer_extension_flag');
+        var ext3d = r.flag('pps_3d_extension_flag');
+        var sccExt = r.flag('pps_scc_extension_flag');
+        r.u('pps_extension_4bits', 4);
+        r.endBlock();
+        if (rangeExt) {
+          r.cond('pps_range_extension_flag');
+          if (info.transformSkipEnabled) {
+            r.cond('transform_skip_enabled_flag');
+            r.ue('log2_max_transform_skip_block_size_minus2');
+            r.endBlock();
           }
+          r.flag('cross_component_prediction_enabled_flag');
+          info.chromaQpOffsetListEnabled = r.flag('chroma_qp_offset_list_enabled_flag');
+          if (info.chromaQpOffsetListEnabled) {
+            r.cond('chroma_qp_offset_list_enabled_flag');
+            r.ue('diff_cu_chroma_qp_offset_depth');
+            var listLen = r.ue('chroma_qp_offset_list_len_minus1') + 1;
+            r.group('for( i = 0; i <= chroma_qp_offset_list_len_minus1; i++ ) {');
+            r.depth++;
+            var listCnt = Math.min(listLen, Math.floor(r.bitsLeft() / 2) + 1, 32);
+            for (var li = 0; li < listCnt; li++) {
+              r.se('cb_qp_offset_list[' + li + ']');
+              r.se('cr_qp_offset_list[' + li + ']');
+            }
+            r.endBlock();
+            r.endBlock();
+          }
+          r.ue('log2_sao_offset_scale_luma');
+          r.ue('log2_sao_offset_scale_chroma');
           r.endBlock();
         }
-        r.depth--;
+        if (multiExt) {
+          r.cond('pps_multilayer_extension_flag');
+          r.note('Annex F — not parsed');
+          r.endBlock();
+        }
+        if (ext3d) {
+          r.cond('pps_3d_extension_flag');
+          r.note('Annex I — not parsed');
+          r.endBlock();
+        }
+        if (sccExt) {
+          r.cond('pps_scc_extension_flag');
+          r.note('SCC extension — not parsed');
+          r.endBlock();
+        }
       }
       r.trailing('rbsp_trailing_bits()');
       return { rows: r.rows, info: info };
@@ -1005,12 +1192,12 @@
 
   /** ref_pic_lists_modification() — §7.3.6.2 */
   function refPicListsModification(r, info, numPicTotalCurr) {
+    r.group('ref_pic_lists_modification()', 'NumPicTotalCurr = ' + numPicTotalCurr +
+            ', list_entry width = Ceil( Log2( NumPicTotalCurr ) )');
     r.depth++;
-    r.group('ref_pic_lists_modification()');
     var bits = 1;
     while ((1 << bits) < Math.max(numPicTotalCurr, 2)) bits++;
     bits = Math.min(bits, 15);
-    r.note('list_entry width assumes NumPicTotalCurr = ' + numPicTotalCurr);
     var l0 = r.flag('ref_pic_list_modification_flag_l0');
     info.refPicListModL0 = l0;
     if (l0) {
@@ -1037,48 +1224,77 @@
       }
       r.endBlock();
     }
-    r.depth--;
+    r.endBlock();
   }
 
   /** pred_weight_table() — §7.3.6.3 */
   function predWeightTable(r, info, sps) {
-    r.depth++;
     r.group('pred_weight_table()');
-    r.ue('luma_log2_weight_denom');
+    r.depth++;
+    var lumaLog2 = r.ue('luma_log2_weight_denom');
+    info.lumaLog2WeightDenom = lumaLog2;
+    var chromaLog2 = lumaLog2;
     var chroma = chromaArrayType(sps) !== 0;
     if (chroma) {
       r.cond('ChromaArrayType != 0');
-      r.se('delta_chroma_log2_weight_denom');
+      var deltaChromaLog2 = r.se('delta_chroma_log2_weight_denom');
+      chromaLog2 = lumaLog2 + deltaChromaLog2;
+      info.deltaChromaLog2WeightDenom = deltaChromaLog2;
+      info.chromaLog2WeightDenom = chromaLog2;
+      r.note('ChromaLog2WeightDenom = ' + chromaLog2);
       r.endBlock();
     }
     var lists = info.sliceType === 'B' ? 2 : 1;
     var i, l;
     for (l = 0; l < lists; l++) {
-      var n = Math.min((l === 0 ? info.numRefIdxL0Active : info.numRefIdxL1Active) || 1, 16);
+      if (l === 1) {
+        r.cond('slice_type == B');
+      }
+      // num_ref_idx_lX_active_minus1 is limited to 14 (15 active refs); the
+      // clamp only guards against a corrupt ue(v) and never trims a valid stream.
+      var n = Math.min((l === 0 ? info.numRefIdxL0Active : info.numRefIdxL1Active) || 1, 15);
       var lumaFlag = [], chromaFlag = [];
+      r.group('for( i = 0; i <= num_ref_idx_l' + l + '_active_minus1; i++ ) {');
+      r.depth++;
       for (i = 0; i < n; i++) lumaFlag[i] = r.flag('luma_weight_l' + l + '_flag[' + i + ']');
-      if (chroma) for (i = 0; i < n; i++) chromaFlag[i] = r.flag('chroma_weight_l' + l + '_flag[' + i + ']');
+      r.endBlock();
+      if (chroma) {
+        r.cond('ChromaArrayType != 0');
+        r.group('for( i = 0; i <= num_ref_idx_l' + l + '_active_minus1; i++ ) {');
+        r.depth++;
+        for (i = 0; i < n; i++) chromaFlag[i] = r.flag('chroma_weight_l' + l + '_flag[' + i + ']');
+        r.endBlock();
+        r.endBlock();
+      }
+      r.group('for( i = 0; i <= num_ref_idx_l' + l + '_active_minus1; i++ ) {');
+      r.depth++;
       for (i = 0; i < n; i++) {
         if (lumaFlag[i]) {
           r.cond('luma_weight_l' + l + '_flag[ ' + i + ' ]');
-          r.se('delta_luma_weight_l' + l + '[' + i + ']');
+          var dlw = r.se('delta_luma_weight_l' + l + '[' + i + ']');
+          r.note('LumaWeight = ( 1 << ' + lumaLog2 + ' ) + ' + dlw + ' = ' +
+                 (Math.pow(2, lumaLog2) + dlw));
           r.se('luma_offset_l' + l + '[' + i + ']');
           r.endBlock();
         }
         if (chroma && chromaFlag[i]) {
           r.cond('chroma_weight_l' + l + '_flag[ ' + i + ' ]');
+          r.group('for( j = 0; j < 2; j++ ) {');
+          r.depth++;
           for (var j = 0; j < 2; j++) {
-            r.se('delta_chroma_weight_l' + l + '[' + i + '][' + j + ']');
+            var dcw = r.se('delta_chroma_weight_l' + l + '[' + i + '][' + j + ']');
+            r.note('ChromaWeight = ( 1 << ' + chromaLog2 + ' ) + ' + dcw + ' = ' +
+                   (Math.pow(2, chromaLog2) + dcw));
             r.se('delta_chroma_offset_l' + l + '[' + i + '][' + j + ']');
           }
           r.endBlock();
+          r.endBlock();
         }
       }
-      if (n < ((l === 0 ? info.numRefIdxL0Active : info.numRefIdxL1Active) || 1)) {
-        r.group('… remaining L' + l + ' weights omitted');
-      }
+      r.endBlock();
+      if (l === 1) r.endBlock();
     }
-    r.depth--;
+    r.endBlock();
   }
 
   /**
@@ -1096,7 +1312,7 @@
     try {
       info.firstSliceSegmentInPic = r.flag('first_slice_segment_in_pic_flag');
       if (ir) {
-        r.cond('IRAP picture (nal_unit_type 16..23)');
+        r.cond('nal_unit_type >= BLA_W_LP && nal_unit_type <= RSV_IRAP_VCL23');
         r.flag('no_output_of_prior_pics_flag');
         r.endBlock();
       }
@@ -1114,15 +1330,22 @@
         var ctbsY = Math.max(1,
           Math.ceil((sps.codedWidth || sps.width || ctb) / ctb) *
           Math.ceil((sps.codedHeight || sps.height || ctb) / ctb));
-        var addrBits = Math.max(1, Math.ceil(Math.log(ctbsY) / Math.LN2));
+        // PicSizeInCtbsY == 1 means Ceil( Log2( 1 ) ) == 0 bits.
+        var addrBits = ctbsY > 1 ? Math.ceil(Math.log(ctbsY) / Math.LN2) : 0;
         info.sliceSegmentAddress = r.uv('slice_segment_address', addrBits,
           'u(v), v = Ceil(Log2(PicSizeInCtbsY = ' + ctbsY + ')) = ' + addrBits);
         r.endBlock();
       }
       if (!dependent) {
         r.cond('!dependent_slice_segment_flag');
+        var numPicTotalCurr = 0;
         var extra = Math.min(pps.numExtraSliceHeaderBits || 0, 8);
-        for (var e = 0; e < extra; e++) r.flag('slice_reserved_flag[' + e + ']');
+        if (extra > 0) {
+          r.group('for( i = 0; i < num_extra_slice_header_bits; i++ ) {');
+          r.depth++;
+          for (var e = 0; e < extra; e++) r.flag('slice_reserved_flag[' + e + ']');
+          r.endBlock();
+        }
         var st = r.ue('slice_type');
         info.sliceTypeIdx = st;
         info.sliceType = SLICE_TYPES[st] || '?';
@@ -1139,33 +1362,42 @@
           r.endBlock();
         }
         if (!idr) {
-          r.cond('!IDR picture');
+          r.cond('nal_unit_type != IDR_W_RADL && nal_unit_type != IDR_N_LP');
           var pocBits = sps.log2MaxPocLsb || 8;
           info.picOrderCntLsb = r.uv('slice_pic_order_cnt_lsb', pocBits,
             'u(v), v = log2_max_pic_order_cnt_lsb_minus4 + 4 = ' + pocBits);
           var nSets = sps.numShortTermRefPicSets || 0;
-          if (nSets > 0) {
-            r.cond('num_short_term_ref_pic_sets > 0');
-            var fromSps = r.flag('short_term_ref_pic_set_sps_flag');
-            if (!fromSps) {
-              r.cond('!short_term_ref_pic_set_sps_flag');
-              info.stRpsIdx = nSets;
-              stRefPicSet(r, nSets, nSets, sps.deltaPocs);
-              r.endBlock();
-            } else if (nSets > 1) {
-              r.cond('short_term_ref_pic_set_sps_flag && num_short_term_ref_pic_sets > 1');
-              var idxBits = Math.max(1, Math.ceil(Math.log(nSets) / Math.LN2));
-              info.stRpsIdx = r.uv('short_term_ref_pic_set_idx', idxBits,
-                'u(v), v = Ceil(Log2(num_short_term_ref_pic_sets = ' + nSets + ')) = ' + idxBits);
-              r.endBlock();
-            }
+          var sliceUsed = [];
+          var stUsed = 0;
+          // short_term_ref_pic_set_sps_flag is coded even when the SPS carries
+          // no sets (a conforming stream then sends the set explicitly).
+          var fromSps = r.flag('short_term_ref_pic_set_sps_flag');
+          if (!fromSps) {
+            r.cond('!short_term_ref_pic_set_sps_flag');
+            info.stRpsIdx = nSets;
+            stRefPicSet(r, nSets, nSets, sps.deltaPocs, sliceUsed);
+            stUsed = sliceUsed[nSets] || 0;
             r.endBlock();
+          } else if (nSets > 1) {
+            r.cond('num_short_term_ref_pic_sets > 1');
+            var idxBits = Math.max(1, Math.ceil(Math.log(nSets) / Math.LN2));
+            info.stRpsIdx = r.uv('short_term_ref_pic_set_idx', idxBits,
+              'u(v), v = Ceil(Log2(num_short_term_ref_pic_sets = ' + nSets + ')) = ' + idxBits);
+            stUsed = (sps.usedByCurr && sps.usedByCurr[info.stRpsIdx]) || 0;
+            r.endBlock();
+          } else if (nSets === 1) {
+            info.stRpsIdx = 0;
+            stUsed = (sps.usedByCurr && sps.usedByCurr[0]) || 0;
           }
           if (sps.longTermRefPicsPresent) {
             r.cond('long_term_ref_pics_present_flag');
             var nSpsLt = sps.numLongTermRefPicsSps || 0;
             var numLtSps = 0;
-            if (nSpsLt > 0) numLtSps = r.ue('num_long_term_sps');
+            if (nSpsLt > 0) {
+              r.cond('num_long_term_ref_pics_sps > 0');
+              numLtSps = r.ue('num_long_term_sps');
+              r.endBlock();
+            }
             var numLtPics = r.ue('num_long_term_pics');
             info.numLongTermSps = numLtSps;
             info.numLongTermPics = numLtPics;
@@ -1173,15 +1405,31 @@
             if (numLtSps + numLtPics > totalLt) r.note('long-term entries clamped to ' + totalLt);
             var idxBitsLt = Math.max(1, Math.ceil(Math.log(Math.max(nSpsLt, 2)) / Math.LN2));
             info.usedByCurrLt = 0;
+            // Entries pointing into the SPS take their used flag from the SPS
+            // entry named by lt_idx_sps; slice-sent entries carry their own.
+            var ltUsed = 0;
+            var ltFlagsKnown = !!(sps.ltUsedFlags && sps.ltUsedFlags.length);
+            r.group('for( i = 0; i < num_long_term_sps + num_long_term_pics; i++ ) {');
+            r.depth++;
             for (var k = 0; k < totalLt; k++) {
               if (k < numLtSps) {
+                var ltIdx = 0;
                 if (nSpsLt > 1) {
-                  r.uv('lt_idx_sps[' + k + ']', idxBitsLt,
+                  r.cond('i < num_long_term_sps && num_long_term_ref_pics_sps > 1');
+                  ltIdx = r.uv('lt_idx_sps[' + k + ']', idxBitsLt,
                        'u(v), v = Ceil(Log2(num_long_term_ref_pics_sps)) = ' + idxBitsLt);
+                  r.endBlock();
+                }
+                if (ltFlagsKnown) {
+                  if (sps.ltUsedFlags[ltIdx]) ltUsed++;
+                } else {
+                  ltUsed++;   // SPS flag unknown — assume the entry is used
                 }
               } else {
+                r.cond('i >= num_long_term_sps');
                 r.uv('poc_lsb_lt[' + k + ']', pocBits, 'u(v), v = ' + pocBits);
-                if (r.flag('used_by_curr_pic_lt_flag[' + k + ']')) info.usedByCurrLt++;
+                if (r.flag('used_by_curr_pic_lt_flag[' + k + ']')) { info.usedByCurrLt++; ltUsed++; }
+                r.endBlock();
               }
               if (r.flag('delta_poc_msb_present_flag[' + k + ']')) {
                 r.cond('delta_poc_msb_present_flag[ ' + k + ' ]');
@@ -1189,7 +1437,12 @@
                 r.endBlock();
               }
             }
+            numPicTotalCurr = stUsed + ltUsed;
+            r.note('NumPicTotalCurr = ' + numPicTotalCurr);
             r.endBlock();
+            r.endBlock();
+          } else {
+            numPicTotalCurr = stUsed;
           }
           if (sps.temporalMvpEnabled) {
             r.cond('sps_temporal_mvp_enabled_flag');
@@ -1201,7 +1454,11 @@
         if (sps.saoEnabled) {
           r.cond('sample_adaptive_offset_enabled_flag');
           info.saoLuma = r.flag('slice_sao_luma_flag');
-          if (chromaArrayType(sps) !== 0) info.saoChroma = r.flag('slice_sao_chroma_flag');
+          if (chromaArrayType(sps) !== 0) {
+            r.cond('ChromaArrayType != 0');
+            info.saoChroma = r.flag('slice_sao_chroma_flag');
+            r.endBlock();
+          }
           r.endBlock();
         }
         if (info.sliceType === 'P' || info.sliceType === 'B') {
@@ -1218,12 +1475,9 @@
           }
           r.note('L0 ' + info.numRefIdxL0Active +
                  (info.sliceType === 'B' ? ' / L1 ' + info.numRefIdxL1Active : '') + ' active refs');
-          if (pps.listsModificationPresent) {
-            // NumPicTotalCurr needs a full RPS derivation; the parsed RPS gives
-            // a usable estimate that is reported in the rows.
-            r.cond('lists_modification_present_flag');
-            var est = (info.usedByCurrLt || 0) + 1;
-            refPicListsModification(r, info, est);
+          if (pps.listsModificationPresent && numPicTotalCurr > 1) {
+            r.cond('lists_modification_present_flag && NumPicTotalCurr > 1');
+            refPicListsModification(r, info, numPicTotalCurr);
             r.endBlock();
           }
           if (info.sliceType === 'B') {
@@ -1238,11 +1492,16 @@
           }
           if (info.temporalMvp) {
             r.cond('slice_temporal_mvp_enabled_flag');
-            var colFromL0 = info.sliceType === 'B' ? r.flag('collocated_from_l0_flag') : 1;
-            r.note(colFromL0 ? 'collocated picture comes from L0' : 'collocated picture comes from L1');
+            var colFromL0 = 1;
+            if (info.sliceType === 'B') {
+              r.cond('slice_type == B');
+              colFromL0 = r.flag('collocated_from_l0_flag');
+              r.endBlock();
+            }
             if ((colFromL0 && (info.numRefIdxL0Active || 1) > 1) ||
                 (!colFromL0 && (info.numRefIdxL1Active || 1) > 1)) {
-              r.cond('collocated ref list has more than one entry');
+              r.cond('( collocated_from_l0_flag && num_ref_idx_l0_active_minus1 > 0 ) || ' +
+                     '( !collocated_from_l0_flag && num_ref_idx_l1_active_minus1 > 0 )');
               r.ue('collocated_ref_idx');
               r.endBlock();
             }
@@ -1257,6 +1516,11 @@
           var five = r.ue('five_minus_max_num_merge_cand');
           info.maxNumMergeCand = 5 - five;
           r.note('MaxNumMergeCand = ' + info.maxNumMergeCand);
+          if (pps.motionVectorResolutionControlIdc === 2) {
+            r.cond('motion_vector_resolution_control_idc == 2');
+            info.useIntegerMv = r.flag('use_integer_mv_flag');
+            r.endBlock();
+          }
           r.endBlock();
         }
         info.sliceQpDelta = r.se('slice_qp_delta');
@@ -1267,13 +1531,27 @@
           info.sliceCrQpOffset = r.se('slice_cr_qp_offset');
           r.endBlock();
         }
+        // Adaptive colour transform offsets (PPS SCC extension).
+        if (pps.ppsSliceActQpOffsetsPresent) {
+          r.cond('pps_slice_act_qp_offsets_present_flag');
+          info.sliceActYQpOffset = r.se('slice_act_y_qp_offset');
+          info.sliceActCbQpOffset = r.se('slice_act_cb_qp_offset');
+          info.sliceActCrQpOffset = r.se('slice_act_cr_qp_offset');
+          r.endBlock();
+        }
+        // Range extension: per-CU chroma QP offsets.
+        if (pps.chromaQpOffsetListEnabled) {
+          r.cond('chroma_qp_offset_list_enabled_flag');
+          info.cuChromaQpOffsetEnabled = r.flag('cu_chroma_qp_offset_enabled_flag');
+          r.endBlock();
+        }
         if (pps.deblockingFilterOverrideEnabled) {
           r.cond('deblocking_filter_override_enabled_flag');
-          info.deblockingOverride = r.flag('slice_deblocking_filter_override_flag');
+          info.deblockingOverride = r.flag('deblocking_filter_override_flag');
           r.endBlock();
         }
         if (info.deblockingOverride) {
-          r.cond('slice_deblocking_filter_override_flag');
+          r.cond('deblocking_filter_override_flag');
           info.deblockingDisabled = r.flag('slice_deblocking_filter_disabled_flag');
           if (!info.deblockingDisabled) {
             r.cond('!slice_deblocking_filter_disabled_flag');
@@ -1287,11 +1565,12 @@
           info.deblockingDisabled = pps.ppsDeblockingFilterDisabled;
           info.betaOffsetDiv2 = pps.ppsBetaOffsetDiv2;
           info.tcOffsetDiv2 = pps.ppsTcOffsetDiv2;
-          r.note('from PPS (no slice override)');
+          r.group('// deblocking filter parameters inherited from the PPS');
         }
         if (pps.ppsLoopFilterAcrossSlicesEnabled &&
             (info.saoLuma || info.saoChroma || !info.deblockingDisabled)) {
-          r.cond('pps_loop_filter_across_slices_enabled_flag && ( sao || deblocking enabled )');
+          r.cond('pps_loop_filter_across_slices_enabled_flag && ( slice_sao_luma_flag || ' +
+                 'slice_sao_chroma_flag || !slice_deblocking_filter_disabled_flag )');
           r.flag('slice_loop_filter_across_slices_enabled_flag');
           r.endBlock();
         }
@@ -1305,11 +1584,15 @@
           r.cond('num_entry_point_offsets > 0');
           var offLen = r.ue('offset_len_minus1') + 1;
           info.offsetLenMinus1 = offLen - 1;
-          var cap = Math.min(nEpo, Math.max(1, Math.floor(r.bitsLeft() / offLen)), 1024);
+          // Every entry costs offLen bits, so the bit budget alone bounds the
+          // loop; a conforming stream always fits, no arbitrary limit is needed.
+          var cap = Math.min(nEpo, Math.max(1, Math.floor(r.bitsLeft() / offLen)));
+          r.group('for( i = 0; i < num_entry_point_offsets; i++ ) {');
+          r.depth++;
           for (var p = 0; p < cap; p++) {
             r.uv('entry_point_offset_minus1[' + p + ']', offLen, 'u(v), v = offset_len_minus1 + 1');
           }
-          if (cap < nEpo) r.group('… ' + (nEpo - cap) + ' more entry point offsets omitted');
+          r.endBlock();
           r.endBlock();
         }
         r.endBlock();
@@ -1317,9 +1600,11 @@
       if (pps.sliceSegmentHeaderExtensionPresent) {
         r.cond('slice_segment_header_extension_present_flag');
         var len = r.ue('slice_segment_header_extension_length');
-        var cap2 = Math.min(len, Math.floor(r.bitsLeft() / 8), 512);
+        var cap2 = Math.min(len, Math.floor(r.bitsLeft() / 8));
+        r.group('for( i = 0; i < slice_segment_header_extension_length; i++ ) {');
+        r.depth++;
         for (var b = 0; b < cap2; b++) r.u('slice_segment_header_extension_data_byte[' + b + ']', 8);
-        if (cap2 < len) r.group('… ' + (len - cap2) + ' more extension bytes omitted');
+        r.endBlock();
         r.endBlock();
       }
       r.trailing('byte_alignment() // slice_segment_data() follows');
