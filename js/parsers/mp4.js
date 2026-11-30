@@ -3213,6 +3213,89 @@
 
   /* ======================================================== track building */
 
+  /**
+   * Walk the length-prefixed NAL chain of a sample. Returns the first VCL
+   * nal_unit_type, -2 for a valid chain without VCL, or -1 when the prefix
+   * width does not fit.
+   */
+  function vvcNalChain(data, offset, size, lengthSize) {
+    var p = offset, end = offset + size, vcl = -1;
+    var ls = lengthSize | 0;
+    if (!data || !size || ls < 1 || ls > 4) return -1;
+    while (p < end) {
+      if (p + ls + 2 > end) return -1;
+      var len = 0;
+      for (var i = 0; i < ls; i++) len = len * 256 + data[p + i];
+      var hdr = p + ls;
+      if (len < 2 || hdr + len > end) return -1;
+      var t = (data[hdr + 1] >> 3) & 0x1f;
+      if (t <= 11 && vcl < 0) vcl = t;
+      p = hdr + len;
+    }
+    if (p !== end) return -1;
+    return vcl < 0 ? -2 : vcl;
+  }
+
+  /** vvcC may carry a draft layout; recover the real prefix width from data. */
+  function vvcDetectLengthSize(data, offset, size) {
+    var order = [4, 3, 2, 1];
+    for (var i = 0; i < order.length; i++) {
+      if (vvcNalChain(data, offset, size, order[i]) !== -1) return order[i];
+    }
+    return 0;
+  }
+
+  /**
+   * VVC samples are length-prefixed NAL units and the track may have no stss
+   * box, so derive the picture type from the first VCL NAL header:
+   * IDR/CRA/GDR (7..11) are I pictures, everything else is P/B.
+   */
+  function vvcSampleType(data, offset, size, lengthSize) {
+    var t = vvcNalChain(data, offset, size, lengthSize);
+    if (t < 0) return null;
+    return (t >= 7 && t <= 11) ? 'I' : 'P/B';
+  }
+
+  /**
+   * Parse the first VCL NAL of a VVC sample to read sh_slice_type, so P and B
+   * pictures are distinguished instead of both reported as "P/B". Sets found
+   * in-band are fed into ctx when the vvcC arrays did not provide them.
+   */
+  function vvcSamplePictureType(codec, ctx, data, offset, size, lengthSize) {
+    if (!codec || !ctx || !data || !size) return null;
+    var p = offset, end = offset + size, ls = lengthSize || 4;
+    while (p + ls + 2 <= end) {
+      var len = 0;
+      for (var i = 0; i < ls; i++) len = len * 256 + data[p + i];
+      var hdr = p + ls;
+      if (len < 2 || hdr + len > end) break;
+      var t = (data[hdr + 1] >> 3) & 0x1f;
+      try {
+        if (t <= 11) {
+          var res = codec.parseNAL(data, hdr, hdr + len, ctx);
+          if (res && res.info && /^[IPB]$/.test(res.info.sliceType || '')) {
+            return res.info.sliceType;
+          }
+          return null;
+        }
+        if (t === 15 && !ctx.sps) {
+          var s = codec.parseNAL(data, hdr, hdr + len, ctx);
+          if (s && s.info && s.info.kind === 'sps') ctx.sps = s.info;
+        } else if (t === 16 && !ctx.pps) {
+          var q = codec.parseNAL(data, hdr, hdr + len, ctx);
+          if (q && q.info && q.info.kind === 'pps') ctx.pps = q.info;
+        } else if (t === 19) {
+          var ph = codec.parseNAL(data, hdr, hdr + len, ctx);
+          if (ph && ph.info) ctx.ph = ph.info;
+        }
+      } catch (e) {
+        return null;
+      }
+      p = hdr + len;
+    }
+    return null;
+  }
+
   function buildTrack(tk, P, result, data) {
     var cfg = tk.config || {};
     var st = tk.samples || {};
@@ -3357,14 +3440,40 @@
     var syncSet = st.stss || null;
     var frames = new Array(cap);
     var baseOffset = chunkOffsets.length ? chunkOffsets[0] : 0;
+    var vvcCtx = null, vvcCodec = null;
+    if (kind === 'video' && track.codec === 'h266') {
+      vvcCodec = MA.getCodec('h266');
+      if (cfg.vvcc) {
+        var lsGuess = vvcDetectLengthSize(data, sampleOffsets[0] || baseOffset,
+                                          sizes[0] || 0);
+        if (lsGuess) cfg.vvcc.lengthSize = lsGuess;
+        vvcCtx = cfg.vvcc.ctx || null;
+      }
+    }
 
     for (var fi = 0; fi < cap; fi++) {
       var isKey;
       if (syncSet) isKey = !!syncSet[fi + 1];
       else isKey = (fi === 0) || undefined;
       var typeLabel;
+      var vvcType = null, sliceType = null;
+      if (kind === 'video' && track.codec === 'h266') {
+        var vOff = sampleOffsets[fi] || baseOffset;
+        var vSize = sizes[fi] || 0;
+        var vLs = (cfg.vvcc && cfg.vvcc.lengthSize) || 4;
+        sliceType = vvcSamplePictureType(vvcCodec, vvcCtx, data, vOff, vSize, vLs);
+        vvcType = vvcSampleType(data, vOff, vSize, vLs);
+      }
       if (kind === 'video') {
-        typeLabel = syncSet ? (isKey ? 'I' : 'P/B') : (fi === 0 ? 'I' : '—');
+        if (sliceType) {
+          typeLabel = sliceType;
+          if (!syncSet) isKey = sliceType === 'I';
+        } else if (vvcType) {
+          typeLabel = vvcType;
+          if (!syncSet) isKey = vvcType === 'I';
+        } else {
+          typeLabel = syncSet ? (isKey ? 'I' : 'P/B') : (fi === 0 ? 'I' : '—');
+        }
       } else if (kind === 'audio') typeLabel = 'audio';
       else if (kind === 'image') typeLabel = 'image';
       else typeLabel = 'sample';
@@ -3441,6 +3550,9 @@
       var decodeTime = tk.baseMediaDecodeTime || 0;
       var seq = 0;
       var cfg = tk.config || {};
+      var vvcCodec = cfg.codecId === 'h266' ? MA.getCodec('h266') : null;
+      var vvcCtx = cfg.vvcc ? (cfg.vvcc.ctx || null) : null;
+      var vvcLenChecked = false;
       var ctxKey = trackId + ':' + (cfg.codecId || '');
       if (cfg.avcc || cfg.hvcc || cfg.vvcc || cfg.asc || cfg.ctx) {
         result.codecContexts[ctxKey] = cfg.avcc ? cfg.avcc.ctx :
@@ -3472,6 +3584,28 @@
           var kind = (track && track.type) || 'video';
           var typeLabel = kind === 'video' ? (isKey ? 'I' : 'P/B')
                         : kind === 'audio' ? 'audio' : 'sample';
+          if (kind === 'video' && vvcCodec) {
+            if (!vvcLenChecked) {
+              var lsGuess = vvcDetectLengthSize(data, offset, size);
+              if (lsGuess) {
+                cfg.vvcc = cfg.vvcc || {};
+                cfg.vvcc.lengthSize = lsGuess;
+              }
+              vvcLenChecked = true;
+            }
+            var vLs = (cfg.vvcc && cfg.vvcc.lengthSize) || 4;
+            var picType = vvcSamplePictureType(vvcCodec, vvcCtx, data, offset, size, vLs);
+            if (picType) {
+              typeLabel = picType;
+              if (picType === 'I') isKey = true;
+            } else {
+              var vType = vvcSampleType(data, offset, size, vLs);
+              if (vType) {
+                typeLabel = vType;
+                if (vType === 'I') isKey = true;
+              }
+            }
+          }
 
           var fr = {
             track: trackId, index: ++seq, type: typeLabel,

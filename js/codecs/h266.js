@@ -300,7 +300,8 @@
   }
 
   /** ref_pic_list_struct( listIdx, rplsIdx ) — 7.3.10. */
-  function refPicListStruct(r, listIdx, rplsIdx, longTerm, pocBits, numLists, interLayer) {
+  function refPicListStruct(r, listIdx, rplsIdx, longTerm, pocBits, numLists, interLayer,
+                            weighted) {
     var tag = '[' + listIdx + '][' + rplsIdx + ']';
     r.depth++;
     r.group('ref_pic_list_struct( listIdx = ' + listIdx + ', rplsIdx = ' + rplsIdx + ' )');
@@ -325,7 +326,13 @@
       if (longTerm) shortTerm = r.flag('st_ref_pic_flag' + tag + '[' + i + ']');
       if (shortTerm) {
         var absDelta = r.ue('abs_delta_poc_st' + tag + '[' + i + ']');
-        if (absDelta > 0) r.flag('strp_entry_sign_flag' + tag + '[' + i + ']');
+        /* 7.3.11 — sign is present when AbsDeltaPocSt > 0; for entries other
+         * than the first under weighted prediction AbsDeltaPocSt is the raw
+         * value, otherwise it is abs_delta_poc_st + 1 (always > 0). */
+        var absEffective = (weighted && i !== 0) ? absDelta : absDelta + 1;
+        if (absEffective > 0) {
+          r.flag('strp_entry_sign_flag' + tag + '[' + i + ']');
+        }
       } else {
         ltrpCount++;
         if (!ltrpInHeader) {
@@ -376,7 +383,8 @@
         st.rpl[i] = (rpls[i] && rpls[i][st.rplIdx[i]]) || null;
       } else {
         st.rpl[i] = refPicListStruct(r, i, numRpl[i], sps.longTerm, pocBits,
-                                     numRpl[i], sps.interLayer);
+                                     numRpl[i], sps.interLayer,
+                                     sps.weightedPred || sps.weightedBipred);
       }
       var rpl = st.rpl[i];
       st.entries[i] = rpl ? rpl.entries : 0;
@@ -1047,7 +1055,8 @@
         info.numRpl[i] = listCount;
         for (var li = 0; li < listCount && li < 64; li++) {
           info.rpls[i].push(refPicListStruct(r, i, li, longTerm, pocBits, listCount,
-                                             info.interLayer));
+                                             info.interLayer,
+                                             info.weightedPred || info.weightedBipred));
         }
       }
       if (!rpl1Same) r.endBlock();
@@ -1064,20 +1073,20 @@
         r.endBlock();
       }
       var amvr = r.flag('sps_amvr_enabled_flag');
-      if (r.flag('sps_bdof_enabled_flag')) {
+      if ((info.bdof = r.flag('sps_bdof_enabled_flag'))) {
         r.cond('sps_bdof_enabled_flag');
-        r.flag('sps_bdof_control_present_in_ph_flag');
+        info.bdofControlInPh = r.flag('sps_bdof_control_present_in_ph_flag');
         r.endBlock();
       }
       r.flag('sps_smvd_enabled_flag');
-      if (r.flag('sps_dmvr_enabled_flag')) {
+      if ((info.dmvr = r.flag('sps_dmvr_enabled_flag'))) {
         r.cond('sps_dmvr_enabled_flag');
-        r.flag('sps_dmvr_control_present_in_ph_flag');
+        info.dmvrControlInPh = r.flag('sps_dmvr_control_present_in_ph_flag');
         r.endBlock();
       }
-      if (r.flag('sps_mmvd_enabled_flag')) {
+      if ((info.mmvd = r.flag('sps_mmvd_enabled_flag'))) {
         r.cond('sps_mmvd_enabled_flag');
-        r.flag('sps_mmvd_fullpel_only_enabled_flag');
+        info.mmvdFullpelOnly = r.flag('sps_mmvd_fullpel_only_enabled_flag');
         r.endBlock();
       }
 
@@ -1093,9 +1102,9 @@
           r.flag('sps_affine_amvr_enabled_flag');
           r.endBlock();
         }
-        if (r.flag('sps_affine_prof_enabled_flag')) {
+        if ((info.affineProf = r.flag('sps_affine_prof_enabled_flag'))) {
           r.cond('sps_affine_prof_enabled_flag');
-          r.flag('sps_prof_control_present_in_ph_flag');
+          info.profControlInPh = r.flag('sps_prof_control_present_in_ph_flag');
           r.endBlock();
         }
         r.endBlock();
@@ -1596,6 +1605,10 @@
         info.subpicIdxForSlice = idxForSlice;
         info.numSlicesInSubpic = numInSub;
         info.subpicLevelSliceIdx = lev;
+      } else if (info.slices && info.slices.length) {
+        /* One subpicture: NumSlicesInSubpic[0] = NumSlicesInPic. */
+        info.numSlicesInSubpic = [info.slices.length];
+        info.subpicLevelSliceIdx = [0];
       }
       info.cabacInitPresent = r.flag('pps_cabac_init_present_flag');
       info.defaultActive = [
