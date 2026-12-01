@@ -116,31 +116,38 @@
    * seq_parameter_set_rbsp()
    * ====================================================================*/
 
-  /** scaling_list() — the deltas are only interesting for their cumulative
-   *  effect, so the table records the reconstructed values. */
-  function scalingList(r, size, name) {
-    var next = 8, last = 8, values = [];
+  /** scaling_list( scalingList, sizeOfScalingList, useDefaultScalingMatrixFlag )
+   *  The deltas are only interesting for their cumulative effect, so the table
+   *  records the reconstructed values while still showing the spec structure. */
+  function scalingList(r, size, callText) {
+    r.group(callText || ('scaling_list( scalingList, ' + size + ', useDefaultScalingMatrixFlag )'));
+    r.depth++;
+    var nextScale = 8, lastScale = 8, values = [];
     for (var j = 0; j < size; j++) {
-      if (next !== 0) {
-        var delta = r.se(name + '[' + j + ']');
-        next = (last + delta + 256) % 256;
+      if (nextScale !== 0) {
+        r.cond('nextScale != 0');
+        var delta = r.se('delta_scale');
+        r.note('j = ' + j);
+        nextScale = (lastScale + delta + 256) % 256;
+        r.endBlock();
       }
-      last = next === 0 ? last : next;
-      values.push(last);
+      values.push(nextScale === 0 ? lastScale : nextScale);
+      lastScale = values[j];
     }
+    r.endBlock();
     return values;
   }
 
   function parseVUI(r, info) {
+    r.group('vui_parameters( )');
     r.depth++;
-    r.group('vui_parameters()');
     var ar = r.flag('aspect_ratio_info_present_flag');
     if (ar) {
       r.cond('aspect_ratio_info_present_flag');
       var idc = r.u('aspect_ratio_idc', 8);
       r.note(ASPECT_RATIO[idc] || (idc === 255 ? 'Extended_SAR' : 'Reserved'));
       if (idc === 255) {
-        r.cond('aspect_ratio_idc == 255');
+        r.cond('aspect_ratio_idc == Extended_SAR');
         var w = r.u('sar_width', 16), h = r.u('sar_height', 16);
         info.sar = w + ':' + h;
         r.note(w + ':' + h);
@@ -190,9 +197,9 @@
     }
     // ---- hrd_parameters() ----
     var nalHrd = r.flag('nal_hrd_parameters_present_flag');
-    if (nalHrd) { r.cond('nal_hrd_parameters_present_flag'); parseHRD(r, 'nal_hrd_parameters()', info); r.endBlock(); }
+    if (nalHrd) { r.cond('nal_hrd_parameters_present_flag'); parseHRD(r, info); r.endBlock(); }
     var vclHrd = r.flag('vcl_hrd_parameters_present_flag');
-    if (vclHrd) { r.cond('vcl_hrd_parameters_present_flag'); parseHRD(r, 'vcl_hrd_parameters()', info); r.endBlock(); }
+    if (vclHrd) { r.cond('vcl_hrd_parameters_present_flag'); parseHRD(r, info); r.endBlock(); }
     if (nalHrd || vclHrd) {
       r.cond('nal_hrd_parameters_present_flag || vcl_hrd_parameters_present_flag');
       r.flag('low_delay_hrd_flag');
@@ -202,8 +209,8 @@
     // ---- bitstream_restriction() ----
     if (r.flag('bitstream_restriction_flag')) {
       r.cond('bitstream_restriction_flag');
+      r.group('bitstream_restriction( )');
       r.depth++;
-      r.group('bitstream_restriction()');
       r.flag('motion_vectors_over_pic_boundaries_flag');
       r.ue('max_bytes_per_pic_denom');
       r.ue('max_bits_per_mb_denom');
@@ -213,28 +220,31 @@
       var maxDec = r.ue('max_dec_frame_buffering');
       info.maxNumReorderFrames = maxRef;
       info.maxDecFrameBuffering = maxDec;
-      r.depth--;
+      r.endBlock();
       r.endBlock();
     }
-    r.depth--;
+    r.endBlock();
   }
 
-  function parseHRD(r, title, info) {
+  function parseHRD(r, info) {
+    r.group('hrd_parameters( )');
     r.depth++;
-    r.group('hrd_parameters()  // ' + title);
     var cpbCnt = r.ue('cpb_cnt_minus1') + 1;
     r.u('bit_rate_scale', 4);
     r.u('cpb_size_scale', 4);
+    r.group('for( SchedSelIdx = 0; SchedSelIdx <= cpb_cnt_minus1; SchedSelIdx++ ) {');
+    r.depth++;
     for (var i = 0; i < Math.min(cpbCnt, 32); i++) {
       r.ue('bit_rate_value_minus1[' + i + ']');
       r.ue('cpb_size_value_minus1[' + i + ']');
       r.flag('cbr_flag[' + i + ']');
     }
+    r.endBlock();
     r.u('initial_cpb_removal_delay_length_minus1', 5);
     r.u('cpb_removal_delay_length_minus1', 5);
     r.u('dpb_output_delay_length_minus1', 5);
     r.u('time_offset_length', 5);
-    r.depth--;
+    r.endBlock();
   }
 
   /**
@@ -245,15 +255,21 @@
     var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = {};
     try {
+      r.group('seq_parameter_set_data( )');
+      r.depth++;
       var profileIdc = r.u('profile_idc', 8);
       info.profileIdc = profileIdc;
       r.note(PROFILES[profileIdc] || 'Reserved / unknown');
       info.profile = PROFILES[profileIdc] || ('profile ' + profileIdc);
 
-      var constraints = r.u('constraint_set0..5_flag + reserved_zero_2bits', 8);
+      var constraints = 0, names = [];
+      for (var ci = 0; ci < 6; ci++) {
+        var cfv = r.flag('constraint_set' + ci + '_flag');
+        constraints = (constraints << 1) | cfv;
+        if (cfv) names.push('set' + ci);
+      }
+      constraints = (constraints << 2) | r.u('reserved_zero_2bits', 2);
       info.constraintFlags = constraints;
-      var names = [];
-      for (var ci = 0; ci < 6; ci++) if ((constraints >> (7 - ci)) & 1) names.push('set' + ci);
       if (names.length) r.note('constraint ' + names.join(', '));
 
       var levelIdc = r.u('level_idc', 8);
@@ -264,14 +280,20 @@
       info.spsId = r.ue('seq_parameter_set_id');
 
       if (EXT_PROFILES.indexOf(profileIdc) >= 0) {
-        r.cond('profile_idc specifies the chroma / scaling-list extension');
+        r.cond('profile_idc == 100 || profile_idc == 110 || profile_idc == 122 || ' +
+               'profile_idc == 244 || profile_idc == 44 || profile_idc == 83 || ' +
+               'profile_idc == 86 || profile_idc == 118 || profile_idc == 128 || ' +
+               'profile_idc == 138 || profile_idc == 139 || profile_idc == 134 || ' +
+               'profile_idc == 135');
         var chroma = r.ue('chroma_format_idc');
         r.note(CHROMA_FORMAT[chroma] || 'Reserved');
         info.chromaFormatIdc = chroma;
         if (chroma === 3) {
           r.cond('chroma_format_idc == 3');
-          r.flag('separate_colour_plane_flag');
+          info.separateColourPlaneFlag = r.flag('separate_colour_plane_flag');
           r.endBlock();
+        } else {
+          info.separateColourPlaneFlag = 0;
         }
         info.bitDepthLuma = r.ue('bit_depth_luma_minus8') + 8;
         info.bitDepthChroma = r.ue('bit_depth_chroma_minus8') + 8;
@@ -279,19 +301,34 @@
         if (r.flag('seq_scaling_matrix_present_flag')) {
           r.cond('seq_scaling_matrix_present_flag');
           var count = chroma === 3 ? 12 : 8;
+          r.group('for( i = 0; i < ( ( chroma_format_idc != 3 ) ? 8 : 12 ); i++ ) {');
+          r.depth++;
           for (var i = 0; i < count; i++) {
             if (r.flag('seq_scaling_list_present_flag[' + i + ']')) {
               r.cond('seq_scaling_list_present_flag[ ' + i + ' ]');
-              scalingList(r, i < 6 ? 16 : 64, 'scaling_list_' + (i < 6 ? '4x4' : '8x8') + '[' + i + ']');
+              if (i < 6) {
+                r.cond('i < 6');
+                scalingList(r, 16, 'scaling_list( ScalingList4x4[ ' + i + ' ], 16, ' +
+                            'UseDefaultScalingMatrix4x4Flag[ ' + i + ' ] )');
+                r.endBlock();
+              } else {
+                r.group('else {');
+                r.depth++;
+                scalingList(r, 64, 'scaling_list( ScalingList8x8[ ' + (i - 6) + ' ], 64, ' +
+                            'UseDefaultScalingMatrix8x8Flag[ ' + (i - 6) + ' ] )');
+                r.endBlock();
+              }
               r.endBlock();
             }
           }
           r.endBlock();
+          r.endBlock();
         }
         r.endBlock();
       } else {
-        r.group('else {  /* implicit chroma_format_idc = 1, bit_depth = 8 */ }');
+        r.group('// else: chroma_format_idc = 1 (4:2:0), bit_depth_luma_minus8 = 0, bit_depth_chroma_minus8 = 0');
         info.chromaFormatIdc = 1;                 // implicit 4:2:0
+        info.separateColourPlaneFlag = 0;
         info.bitDepthLuma = 8; info.bitDepthChroma = 8;
       }
 
@@ -308,7 +345,10 @@
         r.se('offset_for_non_ref_pic');
         r.se('offset_for_top_to_bottom_field');
         var n = r.ue('num_ref_frames_in_pic_order_cnt_cycle');
+        r.group('for( i = 0; i < num_ref_frames_in_pic_order_cnt_cycle; i++ ) {');
+        r.depth++;
         for (var k = 0; k < Math.min(n, 256); k++) r.se('offset_for_ref_frame[' + k + ']');
+        r.endBlock();
         r.endBlock();
       }
       info.maxNumRefFrames = r.ue('max_num_ref_frames');
@@ -351,6 +391,7 @@
         parseVUI(r, info);
         r.endBlock();
       }
+      r.endBlock();
 
       r.trailing('rbsp_trailing_bits()');
       // `incomplete` marks an SPS that ran out of bits before every declared
@@ -389,14 +430,20 @@
         info.sliceGroupMapType = mapType;
         if (mapType === 0) {
           r.cond('slice_group_map_type == 0');
+          r.group('for( iGroup = 0; iGroup <= num_slice_groups_minus1; iGroup++ ) {');
+          r.depth++;
           for (var i = 0; i <= groups; i++) r.ue('run_length_minus1[' + i + ']');
+          r.endBlock();
           r.endBlock();
         } else if (mapType === 2) {
           r.cond('slice_group_map_type == 2');
+          r.group('for( iGroup = 0; iGroup < num_slice_groups_minus1; iGroup++ ) {');
+          r.depth++;
           for (var j = 0; j < groups; j++) { r.ue('top_left[' + j + ']'); r.ue('bottom_right[' + j + ']'); }
           r.endBlock();
+          r.endBlock();
         } else if (mapType === 3 || mapType === 4 || mapType === 5) {
-          r.cond('slice_group_map_type == 3 || 4 || 5');
+          r.cond('slice_group_map_type == 3 || slice_group_map_type == 4 || slice_group_map_type == 5');
           r.flag('slice_group_change_direction_flag');
           r.ue('slice_group_change_rate_minus1');
           r.endBlock();
@@ -404,7 +451,10 @@
           r.cond('slice_group_map_type == 6');
           var n = r.ue('pic_size_in_map_units_minus1');
           var bits = Math.max(1, Math.ceil(Math.log(groups + 1) / Math.LN2));
+          r.group('for( i = 0; i <= pic_size_in_map_units_minus1; i++ ) {');
+          r.depth++;
           for (var k = 0; k <= Math.min(n, 4096); k++) r.u('slice_group_id[' + k + ']', bits);
+          r.endBlock();
           r.endBlock();
         }
         r.endBlock();
@@ -424,24 +474,37 @@
 
       // Optional trailing extension (the "more_rbsp_data" tail of the PPS).
       if (!r.overrun && r.bitsLeft() > 8) {
-        r.depth++;
-        r.group('// PPS extension (transform_8x8 / scaling lists)');
+        r.cond('more_rbsp_data( )');
         info.transform8x8ModeFlag = r.flag('transform_8x8_mode_flag');
         var picScaling = r.flag('pic_scaling_matrix_present_flag');
         if (picScaling) {
           r.cond('pic_scaling_matrix_present_flag');
           var cnt = 6 + (info.transform8x8ModeFlag ? (info.chromaFormatIdc === 3 ? 6 : 2) : 0);
+          r.group('for( i = 0; i < 6 + ( ( chroma_format_idc != 3 ) ? 2 : 6 ) * transform_8x8_mode_flag; i++ ) {');
+          r.depth++;
           for (var s = 0; s < Math.min(cnt, 12); s++) {
             if (r.flag('pic_scaling_list_present_flag[' + s + ']')) {
               r.cond('pic_scaling_list_present_flag[ ' + s + ' ]');
-              scalingList(r, s < 6 ? 16 : 64, 'scaling_list[' + s + ']');
+              if (s < 6) {
+                r.cond('i < 6');
+                scalingList(r, 16, 'scaling_list( ScalingList4x4[ ' + s + ' ], 16, ' +
+                            'UseDefaultScalingMatrix4x4Flag[ ' + s + ' ] )');
+                r.endBlock();
+              } else {
+                r.group('else {');
+                r.depth++;
+                scalingList(r, 64, 'scaling_list( ScalingList8x8[ ' + (s - 6) + ' ], 64, ' +
+                            'UseDefaultScalingMatrix8x8Flag[ ' + (s - 6) + ' ] )');
+                r.endBlock();
+              }
               r.endBlock();
             }
           }
           r.endBlock();
+          r.endBlock();
         }
         info.secondChromaQpIndexOffset = r.se('second_chroma_qp_index_offset');
-        r.depth--;
+        r.endBlock();
       }
       r.trailing('rbsp_trailing_bits()');
       return { rows: r.rows, info: info };
@@ -453,6 +516,189 @@
   /* ======================================================================
    * slice_header() — needs the active SPS and PPS
    * ====================================================================*/
+
+  /** ref_pic_list_modification( ) — 7.3.3.1 */
+  function parseRefPicListModification(r, st, info) {
+    r.group('ref_pic_list_modification( )');
+    r.depth++;
+    var l0 = st % 5;
+    if (l0 !== 2 && l0 !== 4) {
+      r.cond('slice_type % 5 != 2 && slice_type % 5 != 4');
+      var modL0 = r.flag('ref_pic_list_modification_flag_l0');
+      info.refPicListModL0 = modL0;
+      if (modL0) {
+        r.cond('ref_pic_list_modification_flag_l0');
+        r.group('do {');
+        r.depth++;
+        var e, guard = 0;
+        do {
+          e = r.ue('modification_of_pic_nums_idc');
+          if (e === 0 || e === 1) {
+            r.cond('modification_of_pic_nums_idc == 0 || modification_of_pic_nums_idc == 1');
+            r.ue('abs_diff_pic_num_minus1');
+            r.endBlock();
+          } else if (e === 2) {
+            r.cond('modification_of_pic_nums_idc == 2');
+            r.ue('long_term_pic_num');
+            r.endBlock();
+          }
+        } while (e !== 3 && ++guard < 256);
+        r.depth--;
+        r.group('} while( modification_of_pic_nums_idc != 3 )');
+        r.endBlock();
+      }
+      r.endBlock();
+    }
+    if (l0 === 1) {
+      r.cond('slice_type % 5 == 1');
+      var modL1 = r.flag('ref_pic_list_modification_flag_l1');
+      info.refPicListModL1 = modL1;
+      if (modL1) {
+        r.cond('ref_pic_list_modification_flag_l1');
+        r.group('do {');
+        r.depth++;
+        var e2, guard2 = 0;
+        do {
+          e2 = r.ue('modification_of_pic_nums_idc');
+          if (e2 === 0 || e2 === 1) {
+            r.cond('modification_of_pic_nums_idc == 0 || modification_of_pic_nums_idc == 1');
+            r.ue('abs_diff_pic_num_minus1');
+            r.endBlock();
+          } else if (e2 === 2) {
+            r.cond('modification_of_pic_nums_idc == 2');
+            r.ue('long_term_pic_num');
+            r.endBlock();
+          }
+        } while (e2 !== 3 && ++guard2 < 256);
+        r.depth--;
+        r.group('} while( modification_of_pic_nums_idc != 3 )');
+        r.endBlock();
+      }
+      r.endBlock();
+    }
+    r.endBlock();
+  }
+
+  /** pred_weight_table( ) — 7.3.3.2 */
+  function parsePredWeightTable(r, st, info) {
+    r.group('pred_weight_table( )');
+    r.depth++;
+    r.ue('luma_log2_weight_denom');
+    var chroma = info.chromaArrayType == null ? 1 : info.chromaArrayType;
+    if (chroma !== 0) {
+      r.cond('ChromaArrayType != 0');
+      r.ue('chroma_log2_weight_denom');
+      r.endBlock();
+    }
+    var nL0 = Math.min(info.numRefIdxL0 || 1, 32);
+    r.group('for( i = 0; i <= num_ref_idx_l0_active_minus1; i++ ) {');
+    r.depth++;
+    for (var i = 0; i < nL0; i++) {
+      if (r.flag('luma_weight_l0_flag', 'i = ' + i)) {
+        r.cond('luma_weight_l0_flag');
+        r.se('luma_weight_l0[' + i + ']');
+        r.se('luma_offset_l0[' + i + ']');
+        r.endBlock();
+      }
+      if (chroma !== 0) {
+        r.cond('ChromaArrayType != 0');
+        if (r.flag('chroma_weight_l0_flag', 'i = ' + i)) {
+          r.cond('chroma_weight_l0_flag');
+          r.group('for( j = 0; j < 2; j++ ) {');
+          r.depth++;
+          for (var j = 0; j < 2; j++) {
+            r.se('chroma_weight_l0[' + i + '][' + j + ']');
+            r.se('chroma_offset_l0[' + i + '][' + j + ']');
+          }
+          r.endBlock();
+          r.endBlock();
+        }
+        r.endBlock();
+      }
+    }
+    r.endBlock();
+    if (st % 5 === 1) {
+      var nL1 = Math.min(info.numRefIdxL1 || 1, 32);
+      r.cond('slice_type % 5 == 1');
+      r.group('for( i = 0; i <= num_ref_idx_l1_active_minus1; i++ ) {');
+      r.depth++;
+      for (var i1 = 0; i1 < nL1; i1++) {
+        if (r.flag('luma_weight_l1_flag', 'i = ' + i1)) {
+          r.cond('luma_weight_l1_flag');
+          r.se('luma_weight_l1[' + i1 + ']');
+          r.se('luma_offset_l1[' + i1 + ']');
+          r.endBlock();
+        }
+        if (chroma !== 0) {
+          r.cond('ChromaArrayType != 0');
+          if (r.flag('chroma_weight_l1_flag', 'i = ' + i1)) {
+            r.cond('chroma_weight_l1_flag');
+            r.group('for( j = 0; j < 2; j++ ) {');
+            r.depth++;
+            for (var j1 = 0; j1 < 2; j1++) {
+              r.se('chroma_weight_l1[' + i1 + '][' + j1 + ']');
+              r.se('chroma_offset_l1[' + i1 + '][' + j1 + ']');
+            }
+            r.endBlock();
+            r.endBlock();
+          }
+          r.endBlock();
+        }
+      }
+      r.endBlock();
+      r.endBlock();
+    }
+    r.endBlock();
+  }
+
+  /** dec_ref_pic_marking( ) — 7.3.3.3 */
+  function parseDecRefPicMarking(r, idr) {
+    r.group('dec_ref_pic_marking( )');
+    r.depth++;
+    if (idr) {
+      r.cond('IdrPicFlag');
+      r.flag('no_output_of_prior_pics_flag');
+      r.flag('long_term_reference_flag');
+      r.endBlock();
+    } else {
+      r.group('else {');
+      r.depth++;
+      if (r.flag('adaptive_ref_pic_marking_mode_flag')) {
+        r.cond('adaptive_ref_pic_marking_mode_flag');
+        r.group('do {');
+        r.depth++;
+        var op, guard = 0;
+        do {
+          op = r.ue('memory_management_control_operation');
+          if (op === 1 || op === 3) {
+            r.cond('memory_management_control_operation == 1 || memory_management_control_operation == 3');
+            r.ue('difference_of_pic_nums_minus1');
+            r.endBlock();
+          }
+          if (op === 2) {
+            r.cond('memory_management_control_operation == 2');
+            r.ue('long_term_pic_num');
+            r.endBlock();
+          }
+          if (op === 3 || op === 6) {
+            r.cond('memory_management_control_operation == 3 || memory_management_control_operation == 6');
+            r.ue('long_term_frame_idx');
+            r.endBlock();
+          }
+          if (op === 4) {
+            r.cond('memory_management_control_operation == 4');
+            r.ue('max_long_term_frame_idx_plus1');
+            r.endBlock();
+          }
+        } while (op !== 0 && ++guard < 256);
+        r.depth--;
+        r.group('} while( memory_management_control_operation != 0 )');
+        r.endBlock();
+      }
+      r.endBlock();
+    }
+    r.endBlock();
+  }
 
   function parseSliceHeader(rbsp, nal, sps, pps, base) {
     var r = new SR(rbsp, { base: base || 0, epb: false });
@@ -466,6 +712,14 @@
       info.sliceType = sliceTypeName(st);
       r.note(info.sliceType + ' slice' + (st > 4 ? ' (all slices in pic are ' + info.sliceType + ')' : ''));
       info.ppsId = r.ue('pic_parameter_set_id');
+
+      info.chromaArrayType = sps.separateColourPlaneFlag ? 0 :
+        (sps.chromaFormatIdc == null ? 1 : sps.chromaFormatIdc);
+      if (sps.separateColourPlaneFlag) {
+        r.cond('separate_colour_plane_flag == 1');
+        info.colourPlaneId = r.u('colour_plane_id', 2);
+        r.endBlock();
+      }
 
       var log2FrameNum = sps.log2MaxFrameNum || 4;
       info.frameNum = r.uv('frame_num', log2FrameNum, 'MaxFrameNum = ' + (1 << log2FrameNum));
@@ -507,10 +761,14 @@
         info.redundantPicCnt = r.ue('redundant_pic_cnt');
         r.endBlock();
       }
-      if (info.sliceType === 'B') r.flag('direct_spatial_mv_pred_flag');
+      if (info.sliceType === 'B') {
+        r.cond('slice_type == B');
+        r.flag('direct_spatial_mv_pred_flag');
+        r.endBlock();
+      }
 
       if (info.sliceType === 'P' || info.sliceType === 'SP' || info.sliceType === 'B') {
-        r.cond('slice_type in { P, SP, B }');
+        r.cond('slice_type == P || slice_type == SP || slice_type == B');
         var override = r.flag('num_ref_idx_active_override_flag');
         if (override) {
           r.cond('num_ref_idx_active_override_flag');
@@ -521,82 +779,36 @@
           info.numRefIdxL0 = pps.numRefIdxL0DefaultActive || 1;
           info.numRefIdxL1 = pps.numRefIdxL1DefaultActive || 1;
         }
-        // -------- ref_pic_list_modification() --------
-        var modL0 = r.flag('ref_pic_list_modification_flag_l0');
-        info.refPicListModL0 = modL0;
-        if (modL0) {
-          r.cond('ref_pic_list_modification_flag_l0');
-          r.depth++;
-          var e, guard = 0;
-          do {
-            e = r.ue('modification_of_pic_nums_idc');
-            if (e === 0 || e === 1) r.ue('abs_diff_pic_num_minus1');
-            else if (e === 2) r.ue('long_term_pic_num');
-          } while (e !== 3 && ++guard < 256);
-          r.depth--;
-          r.endBlock();
-        }
-        if (info.sliceType === 'B') {
-          var modL1 = r.flag('ref_pic_list_modification_flag_l1');
-          info.refPicListModL1 = modL1;
-          if (modL1) {
-            r.cond('ref_pic_list_modification_flag_l1');
-            r.depth++;
-            var e2, guard2 = 0;
-            do {
-              e2 = r.ue('modification_of_pic_nums_idc');
-              if (e2 === 0 || e2 === 1) r.ue('abs_diff_pic_num_minus1');
-              else if (e2 === 2) r.ue('long_term_pic_num');
-            } while (e2 !== 3 && ++guard2 < 256);
-            r.depth--;
-            r.endBlock();
-          }
-        }
-        // -------- pred_weight_table() --------
-        var needWeight =
-          (pps.weightedPredFlag === 1 && (info.sliceType === 'P' || info.sliceType === 'SP')) ||
-          (pps.weightedBipredIdc === 1 && info.sliceType === 'B');
-        if (needWeight) {
-          r.cond('weighted_pred_flag / weighted_bipred_idc requires weights');
-          r.depth++;
-          r.group('pred_weight_table()');
-          r.ue('luma_log2_weight_denom');
-          var cf = sps.chromaFormatIdc == null ? 1 : sps.chromaFormatIdc;
-          if (cf !== 0) r.ue('chroma_log2_weight_denom');
-          r.depth--;
-          r.endBlock();
-          info.weightTableTruncated = true;   // per-entry weights omitted for brevity
-        }
         r.endBlock();
       }
-      // -------- dec_ref_pic_marking() --------
+      // -------- ref_pic_list_modification( ) --------
+      parseRefPicListModification(r, st, info);
+      // -------- pred_weight_table( ) --------
+      var needWeight =
+        (pps.weightedPredFlag === 1 && (info.sliceType === 'P' || info.sliceType === 'SP')) ||
+        (pps.weightedBipredIdc === 1 && info.sliceType === 'B');
+      if (needWeight) {
+        r.cond('( weighted_pred_flag && ( slice_type == P || slice_type == SP ) ) || ' +
+               '( weighted_bipred_idc == 1 && slice_type == B )');
+        parsePredWeightTable(r, st, info);
+        r.endBlock();
+      }
+      // -------- dec_ref_pic_marking( ) --------
       if (info.nalRefIdc !== 0) {
         r.cond('nal_ref_idc != 0');
-        r.depth++;
-        r.group('dec_ref_pic_marking()');
-        if (idr) {
-          r.flag('no_output_of_prior_pics_flag');
-          r.flag('long_term_reference_flag');
-        } else {
-          var adaptive = r.flag('adaptive_ref_pic_marking_mode_flag');
-          if (adaptive) {
-            r.cond('adaptive_ref_pic_marking_mode_flag');
-            var op, g3 = 0;
-            do {
-              op = r.ue('memory_management_control_operation');
-              if (op === 1 || op === 3) r.ue('difference_of_pic_nums_minus1');
-              if (op === 2) r.ue('long_term_pic_num');
-              if (op === 3 || op === 6) r.ue('long_term_frame_idx');
-              if (op === 4) r.ue('max_long_term_frame_idx_plus1');
-            } while (op !== 0 && ++g3 < 256);
-            r.endBlock();
-          }
-        }
-        r.depth--;
+        parseDecRefPicMarking(r, idr);
         r.endBlock();
       }
+      // -------- cabac_init_idc --------
+      if (pps.entropyCodingModeFlag && st % 5 !== 2 && st % 5 !== 4) {
+        r.cond('entropy_coding_mode_flag && slice_type != I && slice_type != SI');
+        info.cabacInitIdc = r.ue('cabac_init_idc');
+        r.endBlock();
+      }
+      info.sliceQpDelta = r.se('slice_qp_delta');
+      r.note('SliceQPY = ' + ((pps.picInitQp || 26) + info.sliceQpDelta));
       if (info.sliceType === 'SP' || info.sliceType === 'SI') {
-        r.cond('slice_type in { SP, SI }');
+        r.cond('slice_type == SP || slice_type == SI');
         if (info.sliceType === 'SP') r.flag('sp_for_switch_flag');
         r.se('slice_qs_delta');
         r.endBlock();
@@ -613,12 +825,14 @@
         }
         r.endBlock();
       }
-      if (pps.numSliceGroupsMinus1 > 0 && pps.sliceGroupMapType >= 3 && pps.sliceGroupMapType <= 5)
+      if (pps.numSliceGroupsMinus1 > 0 && pps.sliceGroupMapType >= 3 && pps.sliceGroupMapType <= 5) {
+        r.cond('num_slice_groups_minus1 > 0 && slice_group_map_type >= 3 && slice_group_map_type <= 5');
         r.ue('slice_group_change_cycle');
-
-      info.sliceQpDelta = r.se('slice_qp_delta');
-      r.note('SliceQPY = ' + ((pps.picInitQp || 26) + info.sliceQpDelta));
-      r.trailing('rbsp_trailing_bits() // (slice data follows, coded in macroblocks)');
+        r.endBlock();
+      }
+      // slice_header( ) ends here — per 7.3.3 there is no rbsp_trailing_bits()
+      // inside the header. rbsp_slice_trailing_bits( ) only appears after
+      // slice_data( ) in slice_layer_without_partitioning_rbsp( ) (7.3.2.8).
       return { rows: r.rows, info: info };
     } catch (e) {
       return { rows: r.rows, info: info, error: String(e.message || e) };
@@ -824,9 +1038,39 @@
       r.trailing('rbsp_trailing_bits()');
       info.kind = 'aud';
       tables.push(synSection('access_unit_delimiter_rbsp()', 'NAL unit type 9 — picture boundary', rows.concat(r.rows)));
+    } else if (type === 13) {
+      var ext = new SR(rbsp, { base: base, epb: false });
+      ext.group('seq_parameter_set_extension_rbsp( )');
+      ext.depth++;
+      info.spsId = ext.ue('seq_parameter_set_id');
+      var aux = ext.ue('aux_format_idc');
+      if (aux !== 0) {
+        ext.cond('aux_format_idc != 0');
+        var alphaBits = ext.ue('bit_depth_aux_minus8') + 9;
+        ext.flag('alpha_incr_flag');
+        ext.u('alpha_opaque_value', alphaBits);
+        ext.u('alpha_transparent_value', alphaBits);
+        ext.endBlock();
+      }
+      ext.flag('additional_extension_flag');
+      ext.trailing('rbsp_trailing_bits()');
+      ext.endBlock();
+      info.kind = 'sps-ext';
+      tables.push(synSection('seq_parameter_set_extension_rbsp()',
+        'NAL unit type 13 — SPS extension (auxiliary / alpha planes)', rows.concat(ext.rows)));
     } else if (type === 12) {
       info.kind = 'filler';
-      tables.push(synSection('filler_data_rbsp()', 'NAL unit type 12 — ' + rbsp.length + ' filler bytes', rows));
+      var rf = new SR(rbsp, { base: base, epb: false });
+      rf.group('filler_data_rbsp( )');
+      rf.depth++;
+      rf.group('while( next_bits( 8 ) == 0xFF ) {');
+      rf.depth++;
+      while (rf.bitsLeft() >= 8 && rbsp[Math.floor(rf.bitPos() / 8)] === 0xff) rf.u('ff_byte', 8);
+      rf.endBlock();
+      rf.trailing('rbsp_trailing_bits()');
+      rf.endBlock();
+      tables.push(synSection('filler_data_rbsp()', 'NAL unit type 12 — ' + rbsp.length + ' filler bytes',
+        rows.concat(rf.rows)));
     } else {
       info.kind = 'other';
       tables.push(synSection('nal_unit(' + type + ')', nalTypeName(type) + ', ' + (end - off) + ' bytes', rows));
@@ -1019,8 +1263,18 @@
       if (type === 7 || type === 15) {
         var sps = parseSPS(unescapeRbsp(data, u.start + 1, u.end), u.start + 1);
         if (sps.info) { ctx.sps = sps.info; ctx.spsById[sps.info.spsId] = sps.info; }
-        tables.push(synSection('SPS[' + i + '] seq_parameter_set_rbsp()',
-          'NAL unit type 7 @ ' + MA.hex(u.sc, 8), sps.rows));
+        var spsSec = synSection((type === 15 ? 'Subset SPS[' : 'SPS[') + i + '] seq_parameter_set_rbsp()',
+          'NAL unit type ' + type + ' — ' + nalTypeName(type) + ' @ ' + MA.hex(u.sc, 8), sps.rows);
+        tables.push(spsSec);
+        frames.push({
+          index: frames.length,
+          type: type === 15 ? 'Subset SPS' : 'SPS',
+          label: nalTypeName(type) + ' (nal_unit_type ' + type + ')',
+          keyframe: false, kind: 'header', codec: 'h264',
+          offset: u.sc, size: u.len, nalType: type, nalName: nalTypeName(type),
+          syntax: { codec: 'h264', kind: 'annexb', base: u.sc, offset: u.sc, size: u.len,
+                    _cached: [spsSec] }
+        });
         Object.assign(info, {
           width: sps.info.width, height: sps.info.height,
           profile: sps.info.profile, level: sps.info.level,
@@ -1036,8 +1290,17 @@
         if (pps.info && pps.info.entropyCodingModeFlag != null) {
           info.entropyCodingModeFlag = pps.info.entropyCodingModeFlag;
         }
-        tables.push(synSection('PPS[' + i + '] pic_parameter_set_rbsp()',
-          '@ ' + MA.hex(u.sc, 8), pps.rows));
+        var ppsSec = synSection('PPS[' + i + '] pic_parameter_set_rbsp()',
+          'NAL unit type 8 — ' + nalTypeName(type) + ' @ ' + MA.hex(u.sc, 8), pps.rows);
+        tables.push(ppsSec);
+        frames.push({
+          index: frames.length, type: 'PPS',
+          label: nalTypeName(type) + ' (nal_unit_type 8)',
+          keyframe: false, kind: 'header', codec: 'h264',
+          offset: u.sc, size: u.len, nalType: type, nalName: nalTypeName(type),
+          syntax: { codec: 'h264', kind: 'annexb', base: u.sc, offset: u.sc, size: u.len,
+                    _cached: [ppsSec] }
+        });
       } else if (type === 1 || type === 5) {
         var active = null;
         try {
@@ -1051,11 +1314,14 @@
         frames.push({
           index: frames.length,
           type: type === 5 ? 'I' : (sl.info.sliceType || '?'),
+          label: nalTypeName(type) + (sl.info.sliceType ? ', ' + sl.info.sliceType + ' slice' : '') +
+            ' (nal_unit_type ' + type + ')',
           keyframe: type === 5,
           codec: 'h264',
           offset: u.sc,
           size: u.len,
           nalType: type,
+          nalName: nalTypeName(type),
           frameNum: sl.info.frameNum,
           pocLsb: sl.info.picOrderCntLsb,
           sliceQp: sl.info.sliceQpDelta == null ? null : (active && active.picInitQp || 26) + sl.info.sliceQpDelta,
@@ -1072,15 +1338,34 @@
         if (sei.info && sei.info.hdr) info.hdr = MA.hdrSEI.merge(info.hdr, sei.info.hdr);
         if (sei.info && sei.info.encoder && !info.encoder) info.encoder = sei.info.encoder;
         frames.push({
-          index: frames.length, type: 'SEI', keyframe: false, codec: 'h264',
-          offset: u.sc, size: u.len, nalType: 6,
+          index: frames.length, type: 'SEI', label: nalTypeName(type) + ' (nal_unit_type 6)',
+          keyframe: false, kind: 'header', codec: 'h264',
+          offset: u.sc, size: u.len, nalType: 6, nalName: nalTypeName(type),
           syntax: { codec: 'h264', kind: 'annexb', base: u.sc, offset: u.sc, size: u.len, _cached: sei.tables }
         });
       } else if (type === 9) {
         frames.push({
-          index: frames.length, type: 'AUD', keyframe: false, codec: 'h264',
-          offset: u.sc, size: u.len, nalType: 9,
+          index: frames.length, type: 'AUD', label: nalTypeName(type) + ' (nal_unit_type 9)',
+          keyframe: false, kind: 'header', codec: 'h264',
+          offset: u.sc, size: u.len, nalType: 9, nalName: nalTypeName(type),
           syntax: { codec: 'h264', kind: 'annexb', base: u.sc, offset: u.sc, size: u.len }
+        });
+      } else {
+        // Any other NAL unit (end of sequence/stream, filler, prefix NAL,
+        // slice data partitions, reserved types) still appears in the frame
+        // list with its spec name so the stream structure is visible.
+        var other = parseNAL(data, u.start, u.end, ctx);
+        var otherTag = type === 10 ? 'EOS' : type === 11 ? 'EOB' :
+                       type === 12 ? 'filler' : type === 13 ? 'SPS ext' :
+                       type === 14 ? 'Prefix NAL' : type === 16 ? 'DPS' :
+                       type === 2 ? 'Partition A' : type === 3 ? 'Partition B' :
+                       type === 4 ? 'Partition C' : 'NAL';
+        frames.push({
+          index: frames.length, type: otherTag, label: other.name + ' (nal_unit_type ' + type + ')',
+          keyframe: false, kind: 'header', codec: 'h264',
+          offset: u.sc, size: u.len, nalType: type, nalName: other.name,
+          syntax: { codec: 'h264', kind: 'annexb', base: u.sc, offset: u.sc, size: u.len,
+                    _cached: other.tables }
         });
       }
     }

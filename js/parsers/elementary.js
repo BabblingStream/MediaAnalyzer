@@ -273,9 +273,9 @@
     }
 
     /* ---- header frames: the first parameter sets carry their syntax eagerly ---- */
-    /* H.266 lists every NAL (parameter sets included) in analyzed.frames, so the
-       eager header frames would duplicate those entries. */
-    if (codecId !== 'h266') {
+    /* H.264 and H.266 list every NAL (parameter sets included) in
+       analyzed.frames, so the eager header frames would duplicate those entries. */
+    if (codecId !== 'h266' && codecId !== 'h264') {
       if (firstVps) frames.push(headerFrame(data, firstVps, mod, codecId, ctxKey, 'VPS'));
       if (firstSps) frames.push(headerFrame(data, firstSps, mod, codecId, ctxKey, 'SPS'));
       if (firstPps) frames.push(headerFrame(data, firstPps, mod, codecId, ctxKey, 'PPS'));
@@ -522,8 +522,10 @@
   function frameFromAnalyzer(f, index, codecId, ctxKey) {
     var type = f.type || 'frame';
     var aux = type === 'SEI' || type === 'AUD' || type === 'filler' ||
-              type === 'SPS' || type === 'PPS' || type === 'VPS' ||
+              type === 'SPS' || type === 'Subset SPS' || type === 'SPS ext' ||
+              type === 'PPS' || type === 'VPS' ||
               type === 'APS' || type === 'PH' || type === 'NAL' ||
+              type === 'Prefix NAL' || type === 'DPS' ||
               type === 'OPI' || type === 'DCI' || type === 'EOS' || type === 'EOB';
     return {
       track: 1,
