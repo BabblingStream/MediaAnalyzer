@@ -4,10 +4,11 @@
  * Raw elementary streams — the formats with no container around them:
  *
  *   h264 / h265 / h266 : Annex-B NAL units (00 00 01 start codes)
+ *   h263               : raw 22-bit start codes (00 00 8x), no NAL layer
  *   av1                : a bare OBU stream
  *   ivf                : the tiny IVF container (VP8 / VP9 / AV1 / AV2)
  *
- * The detector recognises all five, so each one needs a parser or the app
+ * The detector recognises all six, so each one needs a parser or the app
  * reports "unrecognized format". Every codec module is looked up through
  * MA.getCodec() and every lookup is guarded: the codec files are developed in
  * parallel, and a missing module must degrade to a structural scan plus a
@@ -443,6 +444,7 @@
     if (codecId === 'h264') return 'H.264 / AVC';
     if (codecId === 'h265') return 'H.265 / HEVC';
     if (codecId === 'h266') return 'H.266 / VVC';
+    if (codecId === 'h263') return 'ITU-T H.263';
     if (codecId === 'av1') return 'AV1';
     return codecId;
   }
@@ -850,6 +852,166 @@
   }
 
   /* ==========================================================================
+   * H.263 — raw bitstream (22-bit start codes, no Annex-B prefix)
+   * ========================================================================*/
+
+  var MAX_H263_UNITS = 20000;
+
+  /**
+   * Scan H.263 start codes. A picture start code is the 22-bit word
+   * 16 zeros + 1 + 00000, so on disk it reads 00 00 80..83; the following
+   * 8-bit TR then marker_bit (30) = 1 and zero_bit (31) = 0 validate it.
+   * GOB codes are 0x20 + group_number (1..27) and read 00 00 84..ef — the
+   * 5-bit GN sits directly after the 17-bit GBSC.
+   */
+  function h263Units(data) {
+    var units = [];
+    for (var i = 0; i + 2 < data.length && units.length < MAX_H263_UNITS; i++) {
+      if (data[i] !== 0 || data[i + 1] !== 0) continue;
+      var code = data[i + 2] >> 2;
+      if (code < 0x20 || code > 0x3b) continue;
+      if (code === 0x20) {
+        if (i + 3 >= data.length) break;
+        if (((data[i + 3] >> 1) & 1) !== 1 || (data[i + 3] & 1) !== 0) continue;
+      }
+      units.push({ off: i, code: code });
+      i += 2;
+    }
+    return units;
+  }
+
+  function parseH263(ctx) {
+    var result = newResult('h263', 'ITU-T H.263 (raw bitstream)');
+    var data = ctx && ctx.data;
+    if (!data || !data.length) {
+      result.notes.push('Empty H.263 stream.');
+      return result;
+    }
+
+    var mod = codec('h263');
+    if (!mod) {
+      result.notes.push('The H.263 codec module is not loaded — only the start-code map is ' +
+        'available; per-picture syntax needs js/codecs/h263.js.');
+    }
+
+    var units = h263Units(data);
+    var pics = [];
+    for (var i = 0; i < units.length; i++) {
+      if (units[i].code === 0x20) pics.push(units[i].off);
+    }
+    if (!pics.length) {
+      result.notes.push('No H.263 picture start code (16 zero bits + 0x20) was found — this ' +
+        'does not look like a raw H.263 elementary stream.');
+      return result;
+    }
+
+    var streamNode = makeNode('group', 'stream', 'H.263 pictures', 0, data.length);
+    streamNode.expanded = false;
+    result.structures.push(streamNode);
+
+    var frames = [];
+    var firstInfo = null;
+    var iCount = 0, pCount = 0, otherCount = 0, gobCount = 0;
+    var bytes = 0, nodeCap = false;
+
+    for (var p = 0; p < pics.length && frames.length < MAX_FRAMES; p++) {
+      var start = pics[p];
+      var end = p + 1 < pics.length ? pics[p + 1] : data.length;
+      var len = end - start;
+      bytes += len;
+
+      var info = null;
+      if (mod && typeof mod.probePicture === 'function') {
+        try { info = mod.probePicture(data.subarray(start, end)); } catch (e) { info = null; }
+      }
+      if (info && !firstInfo) firstInfo = info;
+      var type = info && info.type ? info.type : '?';
+      var isI = type === 'I';
+      if (isI) iCount++;
+      else if (type === 'P') pCount++;
+      else otherCount++;
+
+      if (streamNode.children.length < MAX_NAL_NODES) {
+        var node = makeNode('element', 'picture', type + ' picture', start, len);
+        node.expanded = false;
+        nodeField(node, 'picture_start_code', '0x000020', start, 3);
+        nodeNote(node, type + ' picture, ' + formatSize(len) + ' @ ' + hex(start, 8) +
+          (info && info.width ? ' — ' + info.width + ' × ' + info.height : ''));
+
+        // GOB headers that belong to this picture (GN is carried by the code).
+        for (var gi = 0; gi < units.length && node.children.length < 64; gi++) {
+          var u = units[gi];
+          if (u.off <= start || u.off >= end) continue;
+          if (u.code < 0x21 || u.code > 0x3b) continue;
+          var gn = u.code - 0x20;
+          var gnode = makeNode('element', 'GOB', 'GOB #' + gn, u.off, 5);
+          nodeNote(gnode, 'group_of_block #' + gn + ' @ ' + hex(u.off, 8));
+          node.children.push(gnode);
+          gobCount++;
+        }
+        streamNode.children.push(node);
+      } else if (!nodeCap) {
+        nodeCap = true;
+        nodeNote(streamNode, '… further picture nodes omitted (structure tree capped at ' +
+          MAX_NAL_NODES + ' units)');
+        result.notes.push('Structure tree capped at ' + MAX_NAL_NODES + ' pictures.');
+      }
+
+      frames.push({
+        track: 1,
+        index: frames.length + 1,
+        type: type,
+        kind: 'video',
+        codec: 'h263',
+        offset: start,
+        size: len,
+        ptsSec: null,
+        dtsSec: null,
+        durationSec: null,
+        keyframe: isI,
+        label: type + ' frame',
+        syn: { codec: 'h263', kind: 'raw', offset: start, size: len, base: start }
+      });
+    }
+
+    var w = firstInfo ? firstInfo.width : null;
+    var h = firstInfo ? firstInfo.height : null;
+    var track = {
+      id: 1, type: 'video', codec: 'h263',
+      codecName: (mod && mod.name) || 'ITU-T H.263',
+      profile: '', level: '',
+      width: w || null, height: h || null, fps: null,
+      sampleRate: null, channels: null, bitDepth: null,
+      durationSec: null, bitrate: null,
+      sampleCount: frames.length,
+      language: '',
+      extra: []
+    };
+    track.extra.push({ label: 'Pictures', value: String(frames.length) });
+    track.extra.push({ label: 'Picture types',
+      value: iCount + ' I, ' + pCount + ' P' + (otherCount ? ', ' + otherCount + ' other' : '') });
+    if (gobCount) track.extra.push({ label: 'GOB headers', value: String(gobCount) });
+    if (w && h) track.extra.push({ label: 'Resolution', value: w + ' × ' + h });
+    track.extra.push({ label: 'Stream bytes', value: formatSize(bytes) });
+    track.extra.push({ label: 'Duration',
+      value: 'not signalled — a raw H.263 stream carries no timestamps' });
+    result.tracks.push(track);
+
+    result.extra.push({ label: 'Pictures', value: String(frames.length) });
+    result.extra.push({ label: 'Stream bytes', value: formatSize(bytes) });
+    if (w && h) result.extra.push({ label: 'Resolution', value: w + ' x ' + h });
+    if (!firstInfo) {
+      result.notes.push('The first picture header could not be decoded — picture type and ' +
+        'geometry are unknown.');
+    }
+
+    frames.sort(function (a, b) { return a.offset - b.offset; });
+    result.frames = frames;
+    fillDurations(result.frames);
+    return result;
+  }
+
+  /* ==========================================================================
    * IVF
    * ========================================================================*/
 
@@ -1117,6 +1279,14 @@
     }, 'h266', 'H.266 / VVC (Annex B)')
   });
   MA.registerParser({
+    id: 'h263',
+    name: 'H.263 (raw bitstream)',
+    extensions: ['263', 'h263', 'h263p'],
+    parse: safe(function (ctx) {
+      return parseH263(ctx);
+    }, 'h263', 'H.263 (raw bitstream)')
+  });
+  MA.registerParser({
     id: 'av1',
     name: 'AV1 (OBU stream)',
     extensions: ['obu', 'av1'],
@@ -1135,6 +1305,7 @@
 
   MA.elementary = {
     parseAnnexB: parseAnnexB,
+    parseH263: parseH263,
     parseOBUStream: parseOBUStream,
     parseIvf: parseIvf,
     hevcSpsFallback: hevcSpsFallback,

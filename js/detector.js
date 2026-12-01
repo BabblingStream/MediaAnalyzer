@@ -164,6 +164,11 @@
       test: function (b) { return mp3Score(b); }
     },
     {
+      id: 'h263', name: 'H.263 (raw bitstream)', kinds: ['video'],
+      exts: ['263', 'h263', 'h263p'],
+      test: function (b, ext) { return h263Score(b, ext); }
+    },
+    {
       id: 'h264', name: 'H.264 / AVC (Annex B)', kinds: ['video'],
       exts: ['264', 'h264', 'avc', 'x264'],
       test: function (b, ext) { return annexBScore(b, ext, 'h264'); }
@@ -360,6 +365,20 @@
       return 0;
     }
     return 0;
+  }
+
+  /**
+   * Raw H.263: the picture start code is a byte-aligned 22-bit word,
+   * 16 zero bits + 1 + 00000, so on disk it reads 00 00 80..83. The next
+   * 8-bit TR follows, then marker_bit (30) = 1 and zero_bit (31) = 0 — the
+   * two validation bits distinguish a real PSC from a stray 00 00 8x triple.
+   */
+  function h263Score(b, ext) {
+    if (b.length < 4) return 0;
+    if (b[0] !== 0 || b[1] !== 0 || (b[2] & 0xfc) !== 0x80) return 0;
+    if (((b[3] >> 1) & 1) !== 1 || (b[3] & 1) !== 0) return 0;
+    var extHit = ['263', 'h263', 'h263p'].indexOf(ext) >= 0;
+    return extHit ? 0.95 : 0.7;
   }
 
   /** Raw AV1 OBU stream (temporal delimiter / sequence header OBU). */
