@@ -25,6 +25,15 @@
 
   /* ---------------------------------------------------------------- tables */
 
+  /** Ceil(Log2(n)) with an epsilon guard — Math.log(n)/Math.LN2 can return
+   *  3.0000000000000004 for exact powers of two, which would over-read one
+   *  bit in every u(v) derived from it. */
+  function ceilLog2h(n) {
+    var l = Math.log(n) / Math.LN2;
+    var r = Math.round(l);
+    return (Math.abs(l - r) < 1e-9) ? r : Math.ceil(l);
+  }
+
   /** nal_unit_type — H.265 Table 7-1 (0..63). */
   var NAL_TYPES = {
     0: 'TRAIL_N', 1: 'TRAIL_R', 2: 'TSA_N', 3: 'TSA_R', 4: 'STSA_N', 5: 'STSA_R',
@@ -409,7 +418,15 @@
     r.endBlock();
   }
 
-  function hrdParameters(r, commonPresent, maxSub, info) {
+  /**
+   * hrd_parameters( commonInfPresentFlag, maxNumSubLayersMinus1 ) — H.265 §E.2.2.
+   * @param {object} [inherit] effective {nalHrd, vclHrd, subPic} of the
+   *   previous hrd_parameters() structure — used when commonInfPresentFlag
+   *   is 0 (VPS cprms_present_flag[ i ] == 0), where E.3.2 derives the
+   *   common flags to be the same as the (i−1)-th structure.
+   * @returns {{nalHrd:number, vclHrd:number, subPic:number}} effective flags.
+   */
+  function hrdParameters(r, commonPresent, maxSub, info, inherit) {
     r.group('hrd_parameters( commonInfPresentFlag = ' + (commonPresent ? 1 : 0) +
             ', maxNumSubLayersMinus1 = ' + maxSub + ' )');
     r.depth++;
@@ -442,6 +459,17 @@
         r.endBlock();
       }
       if (info) { info.nalHrd = !!nalHrd; info.vclHrd = !!vclHrd; }
+      r.endBlock();
+    } else if (inherit && (inherit.nalHrd || inherit.vclHrd)) {
+      /* E.3.2 — with commonInfPresentFlag == 0 the nal/vcl (and sub-picture)
+       * flags are derived to be the same as the (i−1)-th hrd_parameters()
+       * syntax structure, and the sub-layer entries are still present. */
+      nalHrd = inherit.nalHrd ? 1 : 0;
+      vclHrd = inherit.vclHrd ? 1 : 0;
+      subPic = inherit.subPic ? 1 : 0;
+      r.cond('commonInfPresentFlag == 0');
+      r.note('common flags inherited from the ( i−1 )th hrd_parameters( ): nal ' +
+             nalHrd + ', vcl ' + vclHrd);
       r.endBlock();
     }
     r.group('for( i = 0; i <= maxNumSubLayersMinus1; i++ ) {');
@@ -488,6 +516,7 @@
     }
     r.endBlock();
     r.endBlock();
+    return { nalHrd: nalHrd, vclHrd: vclHrd, subPic: subPic };
   }
 
   /* ======================================================================
@@ -808,6 +837,7 @@
         var hrdCnt = Math.min(numHrd, 64);
         r.group('for( i = 0; i < vps_num_hrd_parameters; i++ ) {');
         r.depth++;
+        var inherited = null;
         for (var h = 0; h < hrdCnt; h++) {
           r.ue('hrd_layer_set_idx[' + h + ']');
           var cprms = 1;
@@ -816,7 +846,9 @@
             cprms = r.flag('cprms_present_flag[' + h + ']');
             r.endBlock();
           }
-          hrdParameters(r, cprms, maxSub, info);
+          /* E.3.2 — cprms_present_flag[ i ] == 0 derives the common flags
+           * from the (i−1)-th hrd_parameters() structure in the VPS. */
+          inherited = hrdParameters(r, cprms, maxSub, info, inherited);
         }
         r.endBlock();
         if (numHrd > hrdCnt) r.note('HRD entries clamped to ' + hrdCnt);
@@ -837,6 +869,392 @@
     } catch (e) {
       return { rows: r.rows, info: info, error: String(e.message || e) };
     }
+  }
+
+  /* ======================================================================
+   * Extension syntax structures — H.265 §7.3.2.2.3, §7.3.2.3.3,
+   * Annex F (F.7.3.2.2.4 / F.7.3.2.3.4) and Annex I (I.7.3.2.2.5 / I.7.3.2.3.7)
+   * ====================================================================*/
+
+  /** sps_multilayer_extension() — Annex F, one flag. */
+  function parseSpsMultilayerExt(r) {
+    r.depth++;
+    r.group('sps_multilayer_extension()');
+    var f = r.flag('inter_view_mv_vert_constraint_flag');
+    r.note(f ? 'inter-view MV vertical component constraint applies' : '');
+    r.endBlock();
+  }
+
+  /** sps_3d_extension() — Annex I, fixed structure over d = 0..1. */
+  function parseSps3dExt(r) {
+    r.depth++;
+    r.group('sps_3d_extension()');
+    r.group('for( d = 0; d <= 1; d++ ) {');
+    r.depth++;
+    for (var d = 0; d <= 1; d++) {
+      r.flag('iv_di_mc_enabled_flag[' + d + ']');
+      r.flag('iv_mv_scal_enabled_flag[' + d + ']');
+      if (d === 0) {
+        r.cond('d == 0');
+        r.ue('log2_ivmc_sub_pb_size_minus3[' + d + ']');
+        r.flag('iv_res_pred_enabled_flag[' + d + ']');
+        r.flag('depth_ref_enabled_flag[' + d + ']');
+        r.flag('vsp_mc_enabled_flag[' + d + ']');
+        r.flag('dbbp_enabled_flag[' + d + ']');
+        r.endBlock();
+      } else {
+        r.cond('d == 1');
+        r.flag('tex_mc_enabled_flag[' + d + ']');
+        r.ue('log2_texmc_sub_pb_size_minus3[' + d + ']');
+        r.flag('intra_contour_enabled_flag[' + d + ']');
+        r.flag('intra_dc_only_wedge_enabled_flag[' + d + ']');
+        r.flag('cqt_cu_part_pred_enabled_flag[' + d + ']');
+        r.flag('inter_dc_only_enabled_flag[' + d + ']');
+        r.flag('skip_intra_enabled_flag[' + d + ']');
+        r.endBlock();
+      }
+    }
+    r.endBlock();
+    r.endBlock();
+  }
+
+  /**
+   * sps_scc_extension() — H.265 §7.3.2.2.3. The palette predictor
+   * initializers are u(v) with v equal to the luma bit depth for component 0
+   * and the chroma bit depth for components 1 and 2 (§7.4.3.2.3).
+   */
+  function parseSpsSccExt(r, info) {
+    r.depth++;
+    r.group('sps_scc_extension()');
+    var currPicRef = r.flag('sps_curr_pic_ref_enabled_flag');
+    if (currPicRef) {
+      r.cond('sps_curr_pic_ref_enabled_flag');
+      r.note('curr_pic_ref: the current picture can be its own reference');
+      r.endBlock();
+    }
+    info.sccCurrPicRef = !!currPicRef;
+    var palette = r.flag('palette_mode_enabled_flag');
+    if (palette) {
+      r.cond('palette_mode_enabled_flag');
+      r.ue('palette_max_size');
+      r.ue('delta_palette_max_predictor_size');
+      if (r.flag('sps_palette_predictor_initializers_present_flag')) {
+        r.cond('sps_palette_predictor_initializers_present_flag');
+        var numMinus1 = r.ue('sps_num_palette_predictor_initializers_minus1');
+        var numComps = info.chromaFormatIdc === 0 ? 1 : 3;
+        var bdL = info.bitDepthLuma || 8, bdC = info.bitDepthChroma || 8;
+        r.group('for( comp = 0; comp < ' + numComps + '; comp++ ) {');
+        r.depth++;
+        for (var comp = 0; comp < numComps && comp < 3; comp++) {
+          var bd = comp === 0 ? bdL : bdC;
+          r.group('for( i = 0; i <= ' + numMinus1 + '; i++ ) {', 'u(v), v = ' + bd + ' bits');
+          r.depth++;
+          for (var i = 0; i <= numMinus1 && i < 128; i++) {
+            r.u('sps_palette_predictor_initializer[' + comp + '][' + i + ']', bd);
+          }
+          r.endBlock();
+        }
+        r.endBlock();
+        r.endBlock();
+      }
+      r.endBlock();
+    }
+    info.motionVectorResolutionControlIdc = r.u('motion_vector_resolution_control_idc', 2);
+    r.flag('intra_boundary_filtering_disabled_flag');
+    r.endBlock();
+  }
+
+  /**
+   * pps_scc_extension() — H.265 §7.3.2.3.3. pps_palette_predictor_initializer
+   * is u(v) with v from luma/chroma_bit_depth_entry_minus8 (§7.4.3.3.3).
+   */
+  function parsePpsSccExt(r) {
+    r.depth++;
+    r.group('pps_scc_extension()');
+    var out = {};
+    out.currPicRef = r.flag('pps_curr_pic_ref_enabled_flag');
+    var act = r.flag('residual_adaptive_colour_transform_enabled_flag');
+    out.actColourTransform = !!act;
+    if (act) {
+      r.cond('residual_adaptive_colour_transform_enabled_flag');
+      out.sliceActQpOffsetsPresent = r.flag('pps_slice_act_qp_offsets_present_flag');
+      r.se('pps_act_y_qp_offset_plus5');
+      r.se('pps_act_cb_qp_offset_plus5');
+      r.se('pps_act_cr_qp_offset_plus3');
+      r.endBlock();
+    }
+    if (r.flag('pps_palette_predictor_initializers_present_flag')) {
+      r.cond('pps_palette_predictor_initializers_present_flag');
+      var num = r.ue('pps_num_palette_predictor_initializers');
+      if (num > 0) {
+        r.cond('pps_num_palette_predictor_initializers > 0');
+        var mono = r.flag('monochrome_palette_flag');
+        var bdL = r.ue('luma_bit_depth_entry_minus8') + 8;
+        var bdC = mono ? 0 : r.ue('chroma_bit_depth_entry_minus8') + 8;
+        var numComps = mono ? 1 : 3;
+        r.group('for( comp = 0; comp < ' + numComps + '; comp++ ) {');
+        r.depth++;
+        for (var comp = 0; comp < numComps && comp < 3; comp++) {
+          var bd = comp === 0 ? bdL : bdC;
+          r.group('for( i = 0; i < ' + num + '; i++ ) {', 'u(v), v = ' + bd + ' bits');
+          r.depth++;
+          for (var i = 0; i < num && i < 128; i++) {
+            r.u('pps_palette_predictor_initializer[' + comp + '][' + i + ']', bd);
+          }
+          r.endBlock();
+        }
+        r.endBlock();
+        r.endBlock();
+      }
+      r.endBlock();
+    }
+    r.endBlock();
+    out.sccParsed = true;
+    return out;
+  }
+
+  /**
+   * pps_multilayer_extension() — Annex F.7.3.2.3.4, including the colour
+   * mapping table. res_coeff_r is u(v) with v = CMResLSBits (F.7.4.3.3).
+   */
+  function parsePpsMultilayerExt(r) {
+    r.depth++;
+    r.group('pps_multilayer_extension()');
+    r.flag('poc_reset_info_present_flag');
+    if (r.flag('pps_infer_scaling_list_flag')) {
+      r.cond('pps_infer_scaling_list_flag');
+      r.u('pps_scaling_list_ref_layer_id', 6);
+      r.endBlock();
+    }
+    var numRefLoc = r.ue('num_ref_loc_offsets');
+    r.group('for( i = 0; i < num_ref_loc_offsets; i++ ) {');
+    r.depth++;
+    for (var i = 0; i < numRefLoc && i < 64; i++) {
+      var refLid = r.u('ref_loc_offset_layer_id[' + i + ']', 6);
+      if (r.flag('scaled_ref_layer_offset_present_flag[' + i + ']')) {
+        r.cond('scaled_ref_layer_offset_present_flag[ ' + i + ' ]');
+        r.se('scaled_ref_layer_left_offset[' + refLid + ']');
+        r.se('scaled_ref_layer_top_offset[' + refLid + ']');
+        r.se('scaled_ref_layer_right_offset[' + refLid + ']');
+        r.se('scaled_ref_layer_bottom_offset[' + refLid + ']');
+        r.endBlock();
+      }
+      if (r.flag('ref_region_offset_present_flag[' + i + ']')) {
+        r.cond('ref_region_offset_present_flag[ ' + i + ' ]');
+        r.se('ref_region_left_offset[' + refLid + ']');
+        r.se('ref_region_top_offset[' + refLid + ']');
+        r.se('ref_region_right_offset[' + refLid + ']');
+        r.se('ref_region_bottom_offset[' + refLid + ']');
+        r.endBlock();
+      }
+      if (r.flag('resample_phase_set_present_flag[' + i + ']')) {
+        r.cond('resample_phase_set_present_flag[ ' + i + ' ]');
+        r.ue('phase_hor_luma[' + refLid + ']');
+        r.ue('phase_ver_luma[' + refLid + ']');
+        r.ue('phase_hor_chroma_plus8[' + refLid + ']');
+        r.ue('phase_ver_chroma_plus8[' + refLid + ']');
+        r.endBlock();
+      }
+    }
+    r.endBlock();
+    var cm = r.flag('colour_mapping_enabled_flag');
+    if (cm) {
+      r.cond('colour_mapping_enabled_flag');
+      parseColourMappingTable(r);
+      r.endBlock();
+    }
+    r.endBlock();
+  }
+
+  /** colour_mapping_table() — Annex F.7.3.2.3.5. */
+  function parseColourMappingTable(r) {
+    r.depth++;
+    r.group('colour_mapping_table()');
+    var numRef = r.ue('num_cm_ref_layers_minus1');
+    r.group('for( i = 0; i <= num_cm_ref_layers_minus1; i++ ) {');
+    r.depth++;
+    for (var i = 0; i <= numRef && i < 64; i++) r.u('cm_ref_layer_id[' + i + ']', 6);
+    r.endBlock();
+    var octantDepth = r.u('cm_octant_depth', 2);
+    var yPartNumLog2 = r.u('cm_y_part_num_log2', 2);
+    var bdInY = r.ue('luma_bit_depth_cm_input_minus8') + 8;
+    r.ue('chroma_bit_depth_cm_input_minus8');
+    var bdOutY = r.ue('luma_bit_depth_cm_output_minus8') + 8;
+    r.ue('chroma_bit_depth_cm_output_minus8');
+    var resQuant = r.u('cm_res_quant_bits', 2);
+    var deltaFlc = r.u('cm_delta_flc_bits_minus1', 2) + 1;
+    if (octantDepth === 1) {
+      r.cond('cm_octant_depth == 1');
+      r.se('cm_adapt_threshold_u_delta');
+      r.se('cm_adapt_threshold_v_delta');
+      r.endBlock();
+    }
+    /* F.7.4.3.3 — CMResLSBits = Max(0, 10 + BitDepthCmInputY − BitDepthCmOutputY
+     * − cm_res_quant_bits − ( cm_delta_flc_bits_minus1 + 1 ) ). */
+    var cmResLSBits = Math.max(0, 10 + bdInY - bdOutY - resQuant - deltaFlc);
+    r.note('CMResLSBits = ' + cmResLSBits + ', OctantNumY = ' + (1 << yPartNumLog2));
+    /* F.7.4.3.3 — PartNumY = 1 << cm_y_part_num_log2 (independent of the
+     * recursion depth); the call is colour_mapping_octants( 0, 0, 0, 0,
+     * 1 << cm_octant_depth ). */
+    parseColourMappingOctants(r, 0, octantDepth, yPartNumLog2, 0, 1 << octantDepth,
+                              cmResLSBits, 1 << yPartNumLog2);
+    r.endBlock();
+  }
+
+  /**
+   * colour_mapping_octants( inpDepth, idxY, idxCb, idxCr, inpLength ) —
+   * Annex F.7.3.2.3.6. PartNumY = 1 << cm_y_part_num_log2 (F-43) stays
+   * constant through the recursion.
+   */
+  function parseColourMappingOctants(r, inpDepth, octantDepth, yPartNumLog2,
+                                     idxY, inpLength, cmResLSBits, partNumY) {
+    r.group('colour_mapping_octants( inpDepth = ' + inpDepth + ', idxY = ' + idxY +
+            ', inpLength = ' + inpLength + ' )');
+    r.depth++;
+    var split = 0;
+    if (inpDepth < octantDepth) {
+      split = r.flag('split_octant_flag[' + inpDepth + ']');
+    }
+    if (split) {
+      r.cond('split_octant_flag[ ' + inpDepth + ' ]');
+      r.endBlock();
+      r.group('for( k = 0; k < 2; k++ ) for( m = 0; m < 2; m++ ) for( n = 0; n < 2; n++ ) {');
+      r.depth++;
+      for (var k = 0; k < 2; k++) {
+        for (var m = 0; m < 2; m++) {
+          for (var n = 0; n < 2; n++) {
+            parseColourMappingOctants(r, inpDepth + 1, octantDepth, yPartNumLog2,
+              idxY + partNumY * k * (inpLength >> 1), inpLength >> 1,
+              cmResLSBits, partNumY);
+          }
+        }
+      }
+      r.endBlock();
+    } else {
+      r.group('for( i = 0; i < PartNumY; i++ ) for( j = 0; j < 4; j++ ) {');
+      r.depth++;
+      for (var pi = 0; pi < partNumY; pi++) {
+        var idxShiftY = idxY + (pi << (octantDepth - inpDepth));
+        for (var j = 0; j < 4; j++) {
+          var coded = r.flag('coded_res_flag[' + idxShiftY + '][' + j + ']');
+          if (coded) {
+            r.cond('coded_res_flag[ ' + idxShiftY + ' ][ ' + j + ' ]');
+            for (var c = 0; c < 3; c++) {
+              var q = r.ue('res_coeff_q[' + idxShiftY + '][' + j + '][' + c + ']');
+              var rv = 0;
+              if (cmResLSBits > 0) {
+                rv = r.u('res_coeff_r[' + idxShiftY + '][' + j + '][' + c + ']', cmResLSBits);
+              }
+              if (q || rv) r.flag('res_coeff_s[' + idxShiftY + '][' + j + '][' + c + ']');
+            }
+            r.endBlock();
+          }
+        }
+      }
+      r.endBlock();
+    }
+    r.endBlock();
+  }
+
+  /**
+   * pps_3d_extension() — Annex I.7.3.2.3.7, including delta_dlt( i )
+   * (I.7.3.2.3.8) with the fixed u(v) widths from I.7.4.3.3.8.
+   */
+  function parsePps3dExt(r) {
+    r.depth++;
+    r.group('pps_3d_extension()');
+    if (r.flag('dlts_present_flag')) {
+      r.cond('dlts_present_flag');
+      var numLayers = r.u('pps_depth_layers_minus1', 6) + 1;
+      var bdDepth = r.u('pps_bit_depth_for_depth_layers_minus8', 4) + 8;
+      r.group('for( i = 0; i <= pps_depth_layers_minus1; i++ ) {');
+      r.depth++;
+      for (var i = 0; i < numLayers && i < 64; i++) {
+        if (r.flag('dlt_flag[' + i + ']')) {
+          r.cond('dlt_flag[ ' + i + ' ]');
+          var pred = r.flag('dlt_pred_flag[' + i + ']');
+          if (!pred) {
+            r.cond('!dlt_pred_flag[ ' + i + ' ]');
+            var valFlags = r.flag('dlt_val_flags_present_flag[' + i + ']');
+            r.endBlock();
+            if (valFlags) {
+              r.cond('dlt_val_flags_present_flag[ ' + i + ' ]');
+              r.group('for( j = 0; j <= depthMaxValue; j++ ) {', 'depthMaxValue = ' +
+                      ((1 << bdDepth) - 1) + ' — first 256 shown');
+              r.depth++;
+              /* depthMaxValue + 1 flags are present; only the first 256 are
+               * recorded, the remainder is skipped so later fields stay
+               * aligned (I.7.3.2.3.7 / I.7.4.3.3.8). */
+              var dltCount = 1 << bdDepth;
+              var dltShown = Math.min(dltCount, 256);
+              for (var j = 0; j < dltShown; j++) {
+                r.flag('dlt_value_flag[' + i + '][' + j + ']');
+              }
+              if (dltCount > dltShown) {
+                r.note('remaining ' + (dltCount - dltShown) + ' dlt_value_flag entries skipped');
+                r.skip(dltCount - dltShown);
+              }
+              r.endBlock();
+              r.endBlock();
+            } else {
+              parseDeltaDlt(r, i, bdDepth);
+            }
+          } else {
+            r.cond('dlt_pred_flag[ ' + i + ' ]');
+            r.endBlock();
+            parseDeltaDlt(r, i, bdDepth);
+          }
+          r.endBlock();
+        }
+      }
+      r.endBlock();
+      r.endBlock();
+    }
+    r.endBlock();
+  }
+
+  /** delta_dlt( i ) — Annex I.7.3.2.3.8 with I.7.4.3.3.8 u(v) widths. */
+  function parseDeltaDlt(r, i, bdDepth) {
+    r.depth++;
+    r.group('delta_dlt( ' + i + ' )');
+    var numVal = r.u('num_val_delta_dlt', bdDepth);
+    if (numVal > 0) {
+      r.cond('num_val_delta_dlt > 0');
+      var maxDiff = 0, minDiffMinus1 = 0;
+      if (numVal > 1) {
+        r.cond('num_val_delta_dlt > 1');
+        maxDiff = r.u('max_diff', bdDepth);
+        r.endBlock();
+      }
+      if (numVal > 2 && maxDiff > 0) {
+        r.cond('num_val_delta_dlt > 2 && max_diff > 0');
+        minDiffMinus1 = r.u('min_diff_minus1', ceilLg(maxDiff + 1));
+        r.endBlock();
+      }
+      var minDiff = minDiffMinus1 + 1;
+      r.u('delta_dlt_val0', bdDepth);
+      if (maxDiff > minDiff) {
+        r.cond('max_diff > ( min_diff_minus1 + 1 )');
+        r.group('for( k = 1; k < num_val_delta_dlt; k++ ) {',
+                'u(v), v = Ceil( Log2( max_diff − minDiff + 1 ) ) = ' +
+                Math.max(1, ceilLg(maxDiff - minDiff + 1)));
+        r.depth++;
+        for (var k = 1; k < numVal && k < 256; k++) {
+          r.u('delta_val_diff_minus_min[' + k + ']', Math.max(1, ceilLg(maxDiff - minDiff + 1)));
+        }
+        r.endBlock();
+        r.endBlock();
+      }
+      r.endBlock();
+    }
+    r.endBlock();
+  }
+
+  /** Ceil(Log2(n)) without floating point (n >= 1). */
+  function ceilLg(n) {
+    var b = 0;
+    while ((1 << b) < n) b++;
+    return b;
   }
 
   /* ======================================================================
@@ -1015,17 +1433,17 @@
         }
         if (multiExt) {
           r.cond('sps_multilayer_extension_flag');
-          r.note('Annex F — not parsed');
+          parseSpsMultilayerExt(r);
           r.endBlock();
         }
         if (ext3d) {
           r.cond('sps_3d_extension_flag');
-          r.note('Annex I — not parsed');
+          parseSps3dExt(r);
           r.endBlock();
         }
         if (sccExt) {
           r.cond('sps_scc_extension_flag');
-          r.note('SCC extension — not parsed');
+          parseSpsSccExt(r, info);
           r.endBlock();
         }
       }
@@ -1165,19 +1583,23 @@
         }
         if (multiExt) {
           r.cond('pps_multilayer_extension_flag');
-          r.note('Annex F — not parsed');
+          parsePpsMultilayerExt(r);
           r.endBlock();
         }
         if (ext3d) {
           r.cond('pps_3d_extension_flag');
-          r.note('Annex I — not parsed');
+          parsePps3dExt(r);
           r.endBlock();
         }
         if (sccExt) {
           r.cond('pps_scc_extension_flag');
-          r.note('SCC extension — not parsed');
+          info.scc = parsePpsSccExt(r);
           r.endBlock();
         }
+      }
+      /* Slice header fields gated on the SCC extension (§7.3.6.1). */
+      if (info.scc && info.scc.sliceActQpOffsetsPresent) {
+        info.ppsSliceActQpOffsetsPresent = 1;
       }
       r.trailing('rbsp_trailing_bits()');
       return { rows: r.rows, info: info };
@@ -1331,7 +1753,7 @@
           Math.ceil((sps.codedWidth || sps.width || ctb) / ctb) *
           Math.ceil((sps.codedHeight || sps.height || ctb) / ctb));
         // PicSizeInCtbsY == 1 means Ceil( Log2( 1 ) ) == 0 bits.
-        var addrBits = ctbsY > 1 ? Math.ceil(Math.log(ctbsY) / Math.LN2) : 0;
+        var addrBits = ctbsY > 1 ? ceilLog2h(ctbsY) : 0;
         info.sliceSegmentAddress = r.uv('slice_segment_address', addrBits,
           'u(v), v = Ceil(Log2(PicSizeInCtbsY = ' + ctbsY + ')) = ' + addrBits);
         r.endBlock();
@@ -1380,7 +1802,7 @@
             r.endBlock();
           } else if (nSets > 1) {
             r.cond('num_short_term_ref_pic_sets > 1');
-            var idxBits = Math.max(1, Math.ceil(Math.log(nSets) / Math.LN2));
+            var idxBits = Math.max(1, ceilLog2h(nSets));
             info.stRpsIdx = r.uv('short_term_ref_pic_set_idx', idxBits,
               'u(v), v = Ceil(Log2(num_short_term_ref_pic_sets = ' + nSets + ')) = ' + idxBits);
             stUsed = (sps.usedByCurr && sps.usedByCurr[info.stRpsIdx]) || 0;
@@ -1403,7 +1825,7 @@
             info.numLongTermPics = numLtPics;
             var totalLt = Math.min(numLtSps + numLtPics, 64);
             if (numLtSps + numLtPics > totalLt) r.note('long-term entries clamped to ' + totalLt);
-            var idxBitsLt = Math.max(1, Math.ceil(Math.log(Math.max(nSpsLt, 2)) / Math.LN2));
+            var idxBitsLt = Math.max(1, ceilLog2h(Math.max(nSpsLt, 2)));
             info.usedByCurrLt = 0;
             // Entries pointing into the SPS take their used flag from the SPS
             // entry named by lt_idx_sps; slice-sent entries carry their own.
@@ -1516,7 +1938,7 @@
           var five = r.ue('five_minus_max_num_merge_cand');
           info.maxNumMergeCand = 5 - five;
           r.note('MaxNumMergeCand = ' + info.maxNumMergeCand);
-          if (pps.motionVectorResolutionControlIdc === 2) {
+          if (sps.motionVectorResolutionControlIdc === 2) {
             r.cond('motion_vector_resolution_control_idc == 2');
             info.useIntegerMv = r.flag('use_integer_mv_flag');
             r.endBlock();
@@ -1565,7 +1987,7 @@
           info.deblockingDisabled = pps.ppsDeblockingFilterDisabled;
           info.betaOffsetDiv2 = pps.ppsBetaOffsetDiv2;
           info.tcOffsetDiv2 = pps.ppsTcOffsetDiv2;
-          r.group('// deblocking filter parameters inherited from the PPS');
+          r.note('deblocking filter parameters inherited from the PPS');
         }
         if (pps.ppsLoopFilterAcrossSlicesEnabled &&
             (info.saoLuma || info.saoChroma || !info.deblockingDisabled)) {
@@ -1815,7 +2237,7 @@
         var bits = 1;
         if (!all) {
           var maxL = r.ue('sn_max_layer_id');
-          bits = Math.max(1, Math.ceil(Math.log(Math.max(maxL, 2)) / Math.LN2));
+          bits = Math.max(1, ceilLog2h(Math.max(maxL, 2)));
           r.note('max layer id ' + maxL);
         }
         r.note(all ? 'all layers' : 'per-layer flags');

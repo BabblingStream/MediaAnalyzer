@@ -35,6 +35,15 @@
     return t <= 11 ? 'Reserved (VCL)' : 'Reserved (non-VCL)';
   }
 
+  /** CeilLog2 with an epsilon guard — Math.log(n)/Math.LN2 can return
+   *  3.0000000000000004 for exact powers of two, which would over-read one
+   *  bit in every u(v) derived from it. */
+  function ceilLog2(n) {
+    var l = Math.log(n) / Math.LN2;
+    var r = Math.round(l);
+    return (Math.abs(l - r) < 1e-9) ? r : Math.ceil(l);
+  }
+
   var IRAP_TYPES = [7, 8, 9, 10, 11];
 
   var PROFILES = {
@@ -127,17 +136,16 @@
     }
 
     var subPresent = [];
-    if (maxSubLayersMinus1 > 0) {
-      r.cond('sps_max_sublayers_minus1 > 0');
-      for (var i = maxSubLayersMinus1 - 1; i >= 0; i--) {
-        subPresent[i] = r.flag('ptl_sublayer_level_present_flag[' + i + ']');
-      }
-      r.endBlock();
+    /* 7.3.3.1 — bare for( i = MaxNumSubLayersMinus1 − 1; i >= 0; i-- ), no if(). */
+    for (var i = maxSubLayersMinus1 - 1; i >= 0; i--) {
+      subPresent[i] = r.flag('ptl_sublayer_level_present_flag[' + i + ']');
     }
     while (r.bitPos() % 8 !== 0 && r.bitsLeft() > 0) r.flag('ptl_reserved_zero_bit');
-    if (maxSubLayersMinus1 > 0) {
-      for (i = maxSubLayersMinus1 - 1; i >= 0; i--) {
-        if (subPresent[i]) r.u('sublayer_level_idc[' + i + ']', 8);
+    for (i = maxSubLayersMinus1 - 1; i >= 0; i--) {
+      if (subPresent[i]) {
+        r.cond('ptl_sublayer_level_present_flag[ ' + i + ' ]');
+        r.u('sublayer_level_idc[' + i + ']', 8);
+        r.endBlock();
       }
     }
     var numSubProfiles = 0;
@@ -232,8 +240,8 @@
     var ctuSize = 1 << ctuLog2;
     var wCtu = Math.ceil(info.width / ctuSize) || 1;
     var hCtu = Math.ceil(info.height / ctuSize) || 1;
-    var xBits = Math.ceil(Math.log(wCtu) / Math.LN2) || 1;
-    var yBits = Math.ceil(Math.log(hCtu) / Math.LN2) || 1;
+    var xBits = ceilLog2(wCtu) || 1;
+    var yBits = ceilLog2(hCtu) || 1;
     var sameSize = 0, independent = 0;
     if (numSubpicsMinus1 > 0) {
       r.cond('sps_num_subpics_minus1 > 0');
@@ -308,7 +316,10 @@
     var entries = r.ue('num_ref_entries' + tag);
     var ltrpInHeader = 0;
     if (longTerm && rplsIdx < numLists && entries > 0) {
+      r.cond('sps_long_term_ref_pics_flag && rplsIdx < sps_num_ref_pic_lists[ ' + listIdx +
+             ' ] && num_ref_entries' + tag + ' > 0');
       ltrpInHeader = r.flag('ltrp_in_header_flag' + tag);
+      r.endBlock();
     }
     var ltrpCount = 0, pocLsbLt = [];
     for (var i = 0; i < entries && i < 64; i++) {
@@ -319,11 +330,17 @@
         r.endBlock();
       }
       if (inter) {
+        r.cond('inter_layer_ref_pic_flag' + tag + '[ ' + i + ' ]');
         r.ue('ilrp_idx' + tag + '[' + i + ']');
+        r.endBlock();
         continue;
       }
       var shortTerm = 1;
-      if (longTerm) shortTerm = r.flag('st_ref_pic_flag' + tag + '[' + i + ']');
+      if (longTerm) {
+        r.cond('sps_long_term_ref_pics_flag');
+        shortTerm = r.flag('st_ref_pic_flag' + tag + '[' + i + ']');
+        r.endBlock();
+      }
       if (shortTerm) {
         var absDelta = r.ue('abs_delta_poc_st' + tag + '[' + i + ']');
         /* 7.3.11 — sign is present when AbsDeltaPocSt > 0; for entries other
@@ -331,12 +348,16 @@
          * value, otherwise it is abs_delta_poc_st + 1 (always > 0). */
         var absEffective = (weighted && i !== 0) ? absDelta : absDelta + 1;
         if (absEffective > 0) {
+          r.cond('AbsDeltaPocSt' + tag + '[ ' + i + ' ] > 0');
           r.flag('strp_entry_sign_flag' + tag + '[' + i + ']');
+          r.endBlock();
         }
       } else {
         ltrpCount++;
         if (!ltrpInHeader) {
+          r.cond('!ltrp_in_header_flag' + tag);
           pocLsbLt.push(r.u('rpls_poc_lsb_lt' + tag + '[' + i + ']', pocBits));
+          r.endBlock();
         }
       }
     }
@@ -376,9 +397,14 @@
         if (numRpl[i] > 1 && (i === 0 || (i === 1 && pps.rpl1IdxPresent))) {
           r.cond('sps_num_ref_pic_lists[ ' + i + ' ] > 1' +
                  (i === 1 ? ' && pps_rpl1_idx_present_flag' : ''));
-          var bits = Math.ceil(Math.log(numRpl[i]) / Math.LN2) || 1;
+          var bits = ceilLog2(numRpl[i]) || 1;
           st.rplIdx[i] = r.u('rpl_idx[' + i + ']', bits);
           r.endBlock();
+        } else if (i === 1 && numRpl[1] > 1) {
+          /* 7.4.4.3 — rpl_sps_flag[ 1 ] == 1 with pps_rpl1_idx_present_flag
+           * == 0 infers rpl_idx[ 1 ] = rpl_idx[ 0 ]. */
+          r.note('rpl_idx[ 1 ] inferred = rpl_idx[ 0 ] ( ' + st.rplIdx[0] + ' )');
+          st.rplIdx[i] = st.rplIdx[0];
         }
         st.rpl[i] = (rpls[i] && rpls[i][st.rplIdx[i]]) || null;
       } else {
@@ -551,7 +577,11 @@
         }
       }
 
-      var eachLayerIsOls = 1, olsMode = 4, numOutSetsMinus2 = 0;
+      /* 7.4.3.3 — vps_each_layer_is_an_ols_flag is inferred to 1 only when
+       * vps_max_layers_minus1 == 0; otherwise (when not in the bitstream,
+       * i.e. vps_all_independent_layers_flag == 0) it is inferred to 0. */
+      var eachLayerIsOls = maxLayersMinus1 > 0 ? 0 : 1;
+      var olsMode = 4, numOutSetsMinus2 = 0;
       var outputLayerFlag = [];
       var numPtlsMinus1 = 0;
       if (maxLayersMinus1 > 0) {
@@ -568,7 +598,9 @@
             olsMode = r.u('vps_ols_mode_idc', 2);
             r.endBlock();
           } else {
-            olsMode = 0;
+            /* 7.4.3.3 — vps_all_independent_layers_flag == 1 with
+             * vps_each_layer_is_an_ols_flag == 0 infers ols_mode_idc = 2. */
+            olsMode = 2;
           }
           if (olsMode === 2) {
             r.cond('vps_ols_mode_idc == 2');
@@ -638,7 +670,7 @@
       }
       while (r.bitPos() % 8 !== 0 && r.bitsLeft() > 0) r.flag('vps_ptl_alignment_zero_bit');
       for (i = 0; i <= numPtlsMinus1; i++) {
-        parsePTL(r, info, 'ptl_', ptlMaxTid[i], !!ptPresent[i]);
+        parsePTL(r, info, 'general_', ptlMaxTid[i], !!ptPresent[i]);
       }
       if (numPtlsMinus1 > 0 && numPtlsMinus1 + 1 !== totalOlss) {
         r.cond('vps_num_ptls_minus1 > 0 && vps_num_ptls_minus1 + 1 != TotalNumOlss');
@@ -921,18 +953,10 @@
 
       var extraPhBytes = r.u('sps_num_extra_ph_bytes', 2);
       info.extraPhBits = extraPhBytes * 8;
-      if (extraPhBytes) {
-        r.cond('sps_num_extra_ph_bytes > 0');
-        for (var i = 0; i < extraPhBytes * 8; i++) r.flag('sps_extra_ph_bit_present_flag[' + i + ']');
-        r.endBlock();
-      }
+      for (var i = 0; i < extraPhBytes * 8; i++) r.flag('sps_extra_ph_bit_present_flag[' + i + ']');
       var extraShBytes = r.u('sps_num_extra_sh_bytes', 2);
       info.extraShBits = extraShBytes * 8;
-      if (extraShBytes) {
-        r.cond('sps_num_extra_sh_bytes > 0');
-        for (i = 0; i < extraShBytes * 8; i++) r.flag('sps_extra_sh_bit_present_flag[' + i + ']');
-        r.endBlock();
-      }
+      for (i = 0; i < extraShBytes * 8; i++) r.flag('sps_extra_sh_bit_present_flag[' + i + ']');
 
       if (ptlPresent) {
         r.cond('sps_ptl_dpb_hrd_params_present_flag');
@@ -1220,7 +1244,40 @@
         while (r.bitPos() % 8 !== 0 && r.bitsLeft() > 0) r.flag('sps_vui_alignment_zero_bit');
         r.depth++;
         r.group('vui_payload( payloadSize = ' + vuiPayloadSize + ' )');
+        var vuiStartBit = r.bitPos();
         parseVUI(r, info, vuiPayloadSize);
+        /* 7.3.2.21 — vui_payload() tail, in syntax order:
+         *   if( VuiExtensionBitsPresentFlag || more_data_in_payload() ) {
+         *     if( payload_extension_present() )
+         *       vui_reserved_payload_extension_data u(v)
+         *     vui_payload_bit_equal_to_one f(1)
+         *     while( !byte_aligned() ) vui_payload_bit_equal_to_zero f(1)
+         *   }
+         * The extension data ends just before the payload's last 1 bit, so
+         * that bit is located by look-ahead. Consuming the tail here keeps
+         * sps_extension_flag on the correct bit. */
+        var vuiRemaining = vuiPayloadSize * 8 - (r.bitPos() - vuiStartBit);
+        if (vuiRemaining > 0 && r.bitsLeft() > 0) {
+          r.cond('VuiExtensionBitsPresentFlag || more_data_in_payload()');
+          var vuiScan = Math.min(vuiRemaining, r.bitsLeft());
+          var vuiMark = r.mark(), vuiLastOne = -1;
+          for (var vi = 0; vi < vuiScan; vi++) {
+            if (MA.BitReader.prototype.u.call(r, 1)) vuiLastOne = vi;
+          }
+          r.restore(vuiMark);
+          if (vuiLastOne > 0) {
+            r.uv('vui_reserved_payload_extension_data', vuiLastOne);
+          }
+          r.flag('vui_payload_bit_equal_to_one');
+          while (r.bitPos() % 8 !== 0 && r.bitsLeft() > 0)
+            r.flag('vui_payload_bit_equal_to_zero');
+          /* Defensive: never leave the reader short of the declared payload
+           * size (non-conforming padding), or sps_extension_flag would be
+           * read from the wrong bit. */
+          var vuiLeft = vuiPayloadSize * 8 - (r.bitPos() - vuiStartBit);
+          if (vuiLeft > 0 && r.bitsLeft() > 0) r.skip(Math.min(vuiLeft, r.bitsLeft()));
+          r.endBlock();
+        }
         r.depth--;
         r.endBlock();
       }
@@ -1232,6 +1289,8 @@
         ext7 = r.u('sps_extension_7bits', 7);
         if (rangeExt) {
           r.cond('sps_range_extension_flag');
+          r.depth++;
+          r.group('sps_range_extension()');
           info.extendedPrecision = r.flag('sps_extended_precision_flag');
           if (transformSkip) {
             r.cond('sps_transform_skip_enabled_flag');
@@ -1241,6 +1300,7 @@
           r.flag('sps_rrc_rice_extension_flag');
           r.flag('sps_persistent_rice_adaptation_enabled_flag');
           info.reverseLastSig = r.flag('sps_reverse_last_sig_coeff_enabled_flag');
+          r.depth--;
           r.endBlock();
         }
         r.endBlock();
@@ -1431,33 +1491,34 @@
         var numSlices = 1;
         if (rectSlice && !singleSlice) {
           r.cond('pps_rect_slice_flag && !pps_single_slice_per_subpic_flag');
-          numSlices = r.ue('pps_num_slices_in_pic_minus1') + 1;
+          var slicesMinus1 = r.ue('pps_num_slices_in_pic_minus1');
+          numSlices = slicesMinus1 + 1;
           var tileIdxDeltaPresent = 0;
-          if (numSlices > 1) {
+          if (slicesMinus1 > 1) {
+            r.cond('pps_num_slices_in_pic_minus1 > 1');
             tileIdxDeltaPresent = r.flag('pps_tile_idx_delta_present_flag');
+            r.endBlock();
           }
           var tileIdx = 0;
-          for (var si = 0; si < numSlices && si < 256; si++) {
+          /* 7.3.2.5 — the signalled-slice loop runs only for
+           * i < pps_num_slices_in_pic_minus1; the last slice's tile coverage
+           * is inferred from where the loop stopped. */
+          for (var si = 0; slicesMinus1 > 0 && si < slicesMinus1 && si < 256; si++) {
             var tileX = tileIdx % numCols;
             var tileY = (tileIdx / numCols) | 0;
             if (tileX >= numCols || tileY >= numRows) break;
             var wTiles = 1, hTiles = 1;
-            if (si < numSlices - 1) {
-              if (tileX !== numCols - 1) {
-                r.cond('SliceTopLeftTileIdx[ i ] % NumTileColumns != NumTileColumns − 1');
-                wTiles = r.ue('pps_slice_width_in_tiles_minus1[' + si + ']') + 1;
-                r.endBlock();
-              }
-              if (tileY !== numRows - 1 && (tileIdxDeltaPresent || tileX === 0)) {
-                r.cond('SliceTopLeftTileIdx[ i ] / NumTileColumns != NumTileRows − 1 && ' +
-                       '( pps_tile_idx_delta_present_flag || ' +
-                       'SliceTopLeftTileIdx[ i ] % NumTileColumns == 0 )');
-                hTiles = r.ue('pps_slice_height_in_tiles_minus1[' + si + ']') + 1;
-                r.endBlock();
-              }
-            } else {
-              wTiles = numCols - tileX;
-              hTiles = numRows - tileY;
+            if (tileX !== numCols - 1) {
+              r.cond('SliceTopLeftTileIdx[ i ] % NumTileColumns != NumTileColumns − 1');
+              wTiles = r.ue('pps_slice_width_in_tiles_minus1[' + si + ']') + 1;
+              r.endBlock();
+            }
+            if (tileY !== numRows - 1 && (tileIdxDeltaPresent || tileX === 0)) {
+              r.cond('SliceTopLeftTileIdx[ i ] / NumTileColumns != NumTileRows − 1 && ' +
+                     '( pps_tile_idx_delta_present_flag || ' +
+                     'SliceTopLeftTileIdx[ i ] % NumTileColumns == 0 )');
+              hTiles = r.ue('pps_slice_height_in_tiles_minus1[' + si + ']') + 1;
+              r.endBlock();
             }
             var numSlicesInTile = 1, pushedByTile = false;
             if (wTiles === 1 && hTiles === 1) {
@@ -1502,18 +1563,29 @@
                 topLeftTile: tileIdx, wTiles: wTiles, hTiles: hTiles, ctbs: []
               });
             }
-            if (si < numSlices - 1) {
-              if (tileIdxDeltaPresent) {
-                r.cond('pps_tile_idx_delta_present_flag');
-                var delta = r.se('pps_tile_idx_delta_val[' + si + ']');
-                r.endBlock();
-                tileIdx += delta;
-              } else {
-                tileIdx += wTiles;
-                if (tileIdx % numCols === 0) tileIdx += (hTiles - 1) * numCols;
-              }
+            /* 6.5.1 — SliceTopLeftTileIdx[ i + 1 ] is derived after every
+             * signalled slice (the spec's `if( i < minus1 )` is always true
+             * inside the syntax loop), including the one before the inferred
+             * final slice. */
+            if (tileIdxDeltaPresent) {
+              r.cond('pps_tile_idx_delta_present_flag');
+              var delta = r.se('pps_tile_idx_delta_val[' + si + ']');
+              r.endBlock();
+              tileIdx += delta;
+            } else {
+              tileIdx += wTiles;
+              if (tileIdx % numCols === 0) tileIdx += (hTiles - 1) * numCols;
             }
             if (numSlicesInTile > 1) si += numSlicesInTile - 1;
+          }
+          if (numSlices > 1 && tileIdx < numCols * numRows) {
+            var lastX = tileIdx % numCols, lastY = (tileIdx / numCols) | 0;
+            slices.push({
+              topLeftTile: tileIdx, wTiles: numCols - lastX, hTiles: numRows - lastY,
+              ctbs: []
+            });
+          } else if (numSlices === 1) {
+            slices.push({ topLeftTile: 0, wTiles: numCols, hTiles: numRows, ctbs: [] });
           }
           r.endBlock();
           numSlices = slices.length;
@@ -1715,6 +1787,8 @@
   /** alf_data() inside picture_header_structure() / slice_header(). */
   function readAlfData(r, sps, prefix) {
     var chromaFormat = sps.chromaFormatIdc == null ? 1 : sps.chromaFormatIdc;
+    r.depth++;
+    r.group('alf_data()');
     var n = r.u(prefix + '_num_alf_aps_ids_luma', 3);
     for (var i = 0; i < n && i < 8; i++) {
       r.u(prefix + '_alf_aps_id_luma[' + i + ']', 3);
@@ -1745,6 +1819,7 @@
       }
       r.endBlock();
     }
+    r.depth--;
   }
 
   /** picture_header_structure() — shared by the PH NAL unit and slice_header(). */
@@ -1787,7 +1862,9 @@
       r.cond('sps_poc_msb_cycle_flag');
       if (r.flag('ph_poc_msb_cycle_present_flag')) {
         r.cond('ph_poc_msb_cycle_present_flag');
-        r.u('ph_poc_msb_cycle_val', pocBits + (sps.pocMsbCycleLen || 0));
+        /* 7.4.3.6 — the length of ph_poc_msb_cycle_val is
+         * sps_poc_msb_cycle_len_minus1 + 1 bits. */
+        r.u('ph_poc_msb_cycle_val', sps.pocMsbCycleLen || pocBits);
         r.endBlock();
       }
       r.endBlock();
@@ -1941,16 +2018,37 @@
         }
         r.endBlock();
       }
-      if (sps.mmvdFullpelOnly) r.flag('ph_mmvd_fullpel_only_flag');
-      var presence = !pps.rplInfoInPh;
-      if (presence) {
-        r.cond('!pps_rpl_info_in_ph_flag');
-        r.flag('ph_mvd_l1_zero_flag');
-        if (sps.bdofControlInPh) r.flag('ph_bdof_disabled_flag');
-        if (sps.dmvrControlInPh) r.flag('ph_dmvr_disabled_flag');
+      if (sps.mmvdFullpelOnly) {
+        r.cond('sps_mmvd_fullpel_only_enabled_flag');
+        r.flag('ph_mmvd_fullpel_only_flag');
         r.endBlock();
       }
-      if (sps.profControlInPh) r.flag('ph_prof_disabled_flag');
+      /* 7.3.2.8 — presenceFlag = 1 when !pps_rpl_info_in_ph_flag, or when
+       * pps_rpl_info_in_ph_flag && num_ref_entries[ 1 ][ RplsIdx[ 1 ] ] > 0. */
+      var presence = !pps.rplInfoInPh;
+      var phE1 = (pps.rplInfoInPh && info.rplInfo) ? info.rplInfo.entries[1] : 0;
+      if (pps.rplInfoInPh && phE1 > 0) presence = 1;
+      if (presence) {
+        r.cond(!pps.rplInfoInPh ? '!pps_rpl_info_in_ph_flag'
+             : 'pps_rpl_info_in_ph_flag && num_ref_entries[ 1 ][ RplsIdx[ 1 ] ] > 0');
+        r.flag('ph_mvd_l1_zero_flag');
+        if (sps.bdofControlInPh) {
+          r.cond('sps_bdof_control_present_in_ph_flag');
+          r.flag('ph_bdof_disabled_flag');
+          r.endBlock();
+        }
+        if (sps.dmvrControlInPh) {
+          r.cond('sps_dmvr_control_present_in_ph_flag');
+          r.flag('ph_dmvr_disabled_flag');
+          r.endBlock();
+        }
+        r.endBlock();
+      }
+      if (sps.profControlInPh) {
+        r.cond('sps_prof_control_present_in_ph_flag');
+        r.flag('ph_prof_disabled_flag');
+        r.endBlock();
+      }
       if ((pps.weightedPred || pps.weightedBipred) && pps.wpInfoInPh) {
         r.cond('( pps_weighted_pred_flag || pps_weighted_bipred_flag ) && ' +
                'pps_wp_info_in_ph_flag');
@@ -2085,8 +2183,7 @@
     var sliceAddress = 0;
     if ((rect && inSub > 1) || (!rect && numTilesInSub > 1)) {
       r.cond('pps_rect_slice_flag ? NumSlicesInSubpic > 1 : NumTilesInPic > 1');
-      var addrBits = Math.max(1,
-        Math.ceil(Math.log(rect ? inSub : numTilesInSub) / Math.LN2));
+      var addrBits = Math.max(1, ceilLog2(rect ? inSub : numTilesInSub));
       sliceAddress = r.u('sh_slice_address', addrBits);
       r.endBlock();
     }
@@ -2094,11 +2191,7 @@
                           pps.subpicLevelSliceIdx[subpicIdx] != null)
       ? pps.subpicLevelSliceIdx[subpicIdx] + sliceAddress : sliceAddress;
     var extraShBits = sps.extraShBits || 0;
-    if (extraShBits) {
-      r.cond('NumExtraShBits > 0');
-      for (var i = 0; i < extraShBits; i++) r.flag('sh_extra_bit[' + i + ']');
-      r.endBlock();
-    }
+    for (var i = 0; i < extraShBits; i++) r.flag('sh_extra_bit[' + i + ']');
     if (!rect && numTilesInSub - sliceAddress > 1) {
       r.cond('!pps_rect_slice_flag && NumTilesInPic − sh_slice_address > 1');
       r.ue('sh_num_tiles_in_slice_minus1');
@@ -2292,7 +2385,6 @@
       r.endBlock();
     }
     if (sps.entryPointsPresent) {
-      r.cond('sps_entry_point_offsets_present_flag');
       var nEP = 0, epKnown = true;
       var picW = pps.picWctbs || 0;
       if (pps.slices && pps.slices[globalSliceIdx | 0]) {
@@ -2326,18 +2418,25 @@
         epKnown = false;
       }
       if (!epKnown) {
+        r.cond('sps_entry_point_offsets_present_flag');
         r.note('NumEntryPoints cannot be derived for this sub-picture mapping — ' +
                'the remaining slice header is omitted');
         r.endBlock();
         info.incomplete = true;
         return info;
       }
-      var epLen = r.ue('sh_entry_offset_len_minus1') + 1;
-      for (i = 0; i < nEP && i < 4096; i++) {
-        r.u('sh_entry_point_offset_minus1[' + i + ']', epLen);
+      /* 7.3.7 — the syntax is gated on NumEntryPoints > 0 (which can be 0
+       * even with sps_entry_point_offsets_present_flag = 1), not on the SPS
+       * flag itself; sh_entry_offset_len_minus1 is only read then. */
+      if (nEP > 0) {
+        r.cond('NumEntryPoints > 0');
+        var epLen = r.ue('sh_entry_offset_len_minus1') + 1;
+        for (i = 0; i < nEP && i < 4096; i++) {
+          r.u('sh_entry_point_offset_minus1[' + i + ']', epLen);
+        }
+        r.note('NumEntryPoints = ' + nEP);
+        r.endBlock();
       }
-      r.note('NumEntryPoints = ' + nEP);
-      r.endBlock();
     }
     r.group('byte_alignment()');
     r.flag('byte_alignment_bit_equal_to_one');
@@ -2382,7 +2481,7 @@
       var n = r.ue('alf_luma_num_filters_signalled_minus1');
       if (n > 0) {
         r.cond('alf_luma_num_filters_signalled_minus1 > 0');
-        var v = Math.max(1, Math.ceil(Math.log(n + 1) / Math.LN2));
+        var v = Math.max(1, ceilLog2(n + 1));
         for (var f = 0; f < 25; f++) r.u('alf_luma_coeff_delta_idx[' + f + ']', v);
         r.endBlock();
       }
@@ -2444,7 +2543,7 @@
       for (var m = 0; m <= ncr && m < 8; m++) {
         for (j = 0; j < 7; j++) {
           if (r.u('alf_cc_cr_mapped_coeff_abs[' + m + '][' + j + ']', 3)) {
-            r.cond('alf_cc_cr_mapped_coeff_abs[ k ][ j ] > 0');
+            r.cond('alf_cc_cr_mapped_coeff_abs[ m ][ j ] > 0');
             r.flag('alf_cc_cr_coeff_sign[' + m + '][' + j + ']');
             r.endBlock();
           }
@@ -2491,7 +2590,10 @@
       var pred = 0;
       if (!copy) pred = r.flag('scaling_list_pred_mode_flag[' + id + ']');
       if ((copy || pred) && id !== 0 && id !== 2 && id !== 8) {
+        r.cond('( scaling_list_copy_mode_flag[ id ] || scaling_list_pred_mode_flag[ id ] ) ' +
+               '&& id != 0 && id != 2 && id != 8');
         r.ue('scaling_list_pred_id_delta[' + id + ']');
+        r.endBlock();
       }
       if (!copy) {
         if (id > 13) r.se('scaling_list_dc_coef[' + (id - 14) + ']');

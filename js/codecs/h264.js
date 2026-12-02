@@ -33,6 +33,15 @@
   };
   function nalTypeName(t) { return NAL_TYPES[t] || (t >= 22 && t <= 23 ? 'Reserved' : (t >= 24 ? 'Unspecified' : 'Type ' + t)); }
 
+  /** Ceil(Log2(n)) with an epsilon guard — Math.log(n)/Math.LN2 can return
+   *  3.0000000000000004 for exact powers of two, which would over-read one
+   *  bit in every u(v) derived from it. */
+  function ceilLog2(n) {
+    var l = Math.log(n) / Math.LN2;
+    var r = Math.round(l);
+    return (Math.abs(l - r) < 1e-9) ? r : Math.ceil(l);
+  }
+
   var PROFILES = {
     66: 'Baseline', 77: 'Main', 88: 'Extended', 100: 'High', 110: 'High 10',
     122: 'High 4:2:2', 244: 'High 4:4:4 Predictive', 44: 'CAVLC 4:4:4 Intra',
@@ -51,8 +60,9 @@
   };
   var CHROMA_FORMAT = ['monochrome', '4:2:0', '4:2:2', '4:4:4'];
 
-  /** profile_idc values that carry the full chroma/scaling-list extension. */
-  var EXT_PROFILES = [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135, 136, 74];
+  /** profile_idc values that carry the full chroma/scaling-list extension
+   *  — exactly the 13 identifiers of the 7.3.2.1.1 if() condition. */
+  var EXT_PROFILES = [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135];
 
   var SLICE_TYPES = ['P', 'B', 'I', 'SP', 'SI'];
   function sliceTypeName(t) { return SLICE_TYPES[t % 5] || '?'; }
@@ -206,11 +216,10 @@
       r.endBlock();
     }
     r.flag('pic_struct_present_flag');
-    // ---- bitstream_restriction() ----
+    // 7.3.2.1.1 — the bitstream restriction elements are an inline if body;
+    // there is no bitstream_restriction() syntax function in the spec.
     if (r.flag('bitstream_restriction_flag')) {
       r.cond('bitstream_restriction_flag');
-      r.group('bitstream_restriction( )');
-      r.depth++;
       r.flag('motion_vectors_over_pic_boundaries_flag');
       r.ue('max_bytes_per_pic_denom');
       r.ue('max_bits_per_mb_denom');
@@ -220,7 +229,6 @@
       var maxDec = r.ue('max_dec_frame_buffering');
       info.maxNumReorderFrames = maxRef;
       info.maxDecFrameBuffering = maxDec;
-      r.endBlock();
       r.endBlock();
     }
     r.endBlock();
@@ -356,6 +364,8 @@
 
       var wMbs = r.ue('pic_width_in_mbs_minus1') + 1;
       var hMapUnits = r.ue('pic_height_in_map_units_minus1') + 1;
+      info.picWidthInMbs = wMbs;
+      info.picHeightInMapUnits = hMapUnits;
       var frameMbsOnly = r.flag('frame_mbs_only_flag');
       info.frameMbsOnlyFlag = frameMbsOnly;
       if (!frameMbsOnly) {
@@ -375,9 +385,11 @@
         r.endBlock();
       }
       // Crop offsets are expressed in chroma sample units.
+      // SubWidthC / SubHeightC per Table 6-1: cf 0 → 1/1, cf 1 → 2/2,
+      // cf 2 (4:2:2) → 2/1, cf 3 → 1/1.
       var cf = info.chromaFormatIdc || 1;
-      var subW = cf === 0 ? 1 : (cf === 1 ? 2 : 1);
-      var subH = cf === 0 ? 1 : (cf === 1 ? 2 : 1);
+      var subW = (cf === 1 || cf === 2) ? 2 : 1;
+      var subH = cf === 1 ? 2 : 1;
       var cropUnitX = subW;
       var cropUnitY = subH * (2 - frameMbsOnly);
       info.width = wMbs * 16 - (cropL + cropR) * cropUnitX;
@@ -409,7 +421,12 @@
    * pic_parameter_set_rbsp()
    * ====================================================================*/
 
-  function parsePPS(rbsp, base) {
+  /**
+   * @param {object} [ctx] optional context {sps, spsById} — the scaling
+   *   matrix count in pic_scaling_matrix_present_flag depends on the
+   *   chroma_format_idc of the referenced SPS (7.3.2.2).
+   */
+  function parsePPS(rbsp, base, ctx) {
     var r = new SR(rbsp, { base: base || 0, epb: false });
     var info = {};
     try {
@@ -445,12 +462,12 @@
         } else if (mapType === 3 || mapType === 4 || mapType === 5) {
           r.cond('slice_group_map_type == 3 || slice_group_map_type == 4 || slice_group_map_type == 5');
           r.flag('slice_group_change_direction_flag');
-          r.ue('slice_group_change_rate_minus1');
+          info.sliceGroupChangeRate = r.ue('slice_group_change_rate_minus1') + 1;
           r.endBlock();
         } else if (mapType === 6) {
           r.cond('slice_group_map_type == 6');
           var n = r.ue('pic_size_in_map_units_minus1');
-          var bits = Math.max(1, Math.ceil(Math.log(groups + 1) / Math.LN2));
+          var bits = Math.max(1, ceilLog2(groups + 1));
           r.group('for( i = 0; i <= pic_size_in_map_units_minus1; i++ ) {');
           r.depth++;
           for (var k = 0; k <= Math.min(n, 4096); k++) r.u('slice_group_id[' + k + ']', bits);
@@ -479,8 +496,16 @@
         var picScaling = r.flag('pic_scaling_matrix_present_flag');
         if (picScaling) {
           r.cond('pic_scaling_matrix_present_flag');
-          var cnt = 6 + (info.transform8x8ModeFlag ? (info.chromaFormatIdc === 3 ? 6 : 2) : 0);
-          r.group('for( i = 0; i < 6 + ( ( chroma_format_idc != 3 ) ? 2 : 6 ) * transform_8x8_mode_flag; i++ ) {');
+          /* 7.3.2.2 — the count depends on the chroma_format_idc of the SPS
+           * this PPS references, which is not part of the PPS itself. */
+          var refSps = (ctx && ctx.spsById && ctx.spsById[info.spsId]) ||
+                       (ctx && ctx.sps) || null;
+          var refCf = (refSps && refSps.chromaFormatIdc != null) ?
+                      refSps.chromaFormatIdc : 1;
+          info.chromaFormatIdc = refCf;
+          var cnt = 6 + (info.transform8x8ModeFlag ? (refCf === 3 ? 6 : 2) : 0);
+          r.group('for( i = 0; i < 6 + ( ( chroma_format_idc != 3 ) ? 2 : 6 ) * transform_8x8_mode_flag; i++ ) {',
+                  'chroma_format_idc = ' + refCf + ' → ' + cnt + ' lists');
           r.depth++;
           for (var s = 0; s < Math.min(cnt, 12); s++) {
             if (r.flag('pic_scaling_list_present_flag[' + s + ']')) {
@@ -543,8 +568,8 @@
             r.endBlock();
           }
         } while (e !== 3 && ++guard < 256);
-        r.depth--;
-        r.group('} while( modification_of_pic_nums_idc != 3 )');
+        r.endBlock();
+        r.rows[r.rows.length - 1].name = '} while( modification_of_pic_nums_idc != 3 );';
         r.endBlock();
       }
       r.endBlock();
@@ -570,8 +595,8 @@
             r.endBlock();
           }
         } while (e2 !== 3 && ++guard2 < 256);
-        r.depth--;
-        r.group('} while( modification_of_pic_nums_idc != 3 )');
+        r.endBlock();
+        r.rows[r.rows.length - 1].name = '} while( modification_of_pic_nums_idc != 3 );';
         r.endBlock();
       }
       r.endBlock();
@@ -691,8 +716,8 @@
             r.endBlock();
           }
         } while (op !== 0 && ++guard < 256);
-        r.depth--;
-        r.group('} while( memory_management_control_operation != 0 )');
+        r.endBlock();
+        r.rows[r.rows.length - 1].name = '} while( memory_management_control_operation != 0 );';
         r.endBlock();
       }
       r.endBlock();
@@ -827,7 +852,16 @@
       }
       if (pps.numSliceGroupsMinus1 > 0 && pps.sliceGroupMapType >= 3 && pps.sliceGroupMapType <= 5) {
         r.cond('num_slice_groups_minus1 > 0 && slice_group_map_type >= 3 && slice_group_map_type <= 5');
-        r.ue('slice_group_change_cycle');
+        /* 7.3.3 — u(v) with v = Ceil( Log2( PicSizeInMapUnits /
+         * SliceGroupChangeRate + 1 ) ). Per 7-17 PicSizeInMapUnits =
+         * PicWidthInMbs * PicHeightInMapUnits — frame_mbs_only_flag does not
+         * scale it. */
+        var picHeightInMapUnits = sps.picHeightInMapUnits || 1;
+        var picSizeInMapUnits = (sps.picWidthInMbs || 1) * picHeightInMapUnits;
+        var changeRate = pps.sliceGroupChangeRate || 1;
+        var cgcBits = Math.max(1, ceilLog2(Math.floor(picSizeInMapUnits / changeRate) + 1));
+        info.sliceGroupChangeCycle = r.uv('slice_group_change_cycle', cgcBits,
+          'u(v), v = Ceil( Log2( PicSizeInMapUnits / SliceGroupChangeRate + 1 ) ) = ' + cgcBits);
         r.endBlock();
       }
       // slice_header( ) ends here — per 7.3.3 there is no rbsp_trailing_bits()
@@ -1010,7 +1044,7 @@
       tables.push(synSection('seq_parameter_set_rbsp()',
         'NAL unit type ' + type + ' — ' + nalTypeName(type), rows.concat(sps.rows)));
     } else if (type === 8) {
-      var pps = parsePPS(rbsp, base);
+      var pps = parsePPS(rbsp, base, ctx);
       body = pps;
       info.kind = 'pps';
       Object.assign(info, pps.info);
@@ -1129,7 +1163,8 @@
       if (pStart + plen > end) break;
       var ppayload = br.u8.subarray(pStart, pStart + plen);
       out.pps.push({ data: ppayload, offset: pStart, nalHeader: ppayload[0] });
-      var pps = parsePPS(unescapeRbsp(ppayload, 1, ppayload.length), pStart + 1);
+      var pps = parsePPS(unescapeRbsp(ppayload, 1, ppayload.length), pStart + 1,
+                         { sps: out.info });
       out.ppsInfo = pps.info;
       ppsTables.push(synSection('PPS[' + j + '] pic_parameter_set_rbsp()',
         'declared ' + plen + ' bytes @ ' + MA.hex(pStart, 8), pps.rows));
@@ -1177,7 +1212,7 @@
     });
     avcc.pps.forEach(function (p, i) {
       try {
-        var r = parsePPS(unescapeRbsp(p.data, 0, p.data.length), p.offset);
+        var r = parsePPS(unescapeRbsp(p.data, 0, p.data.length), p.offset, ctx);
         if (i === 0) ctx.pps = r.info;
         ctx.ppsById[r.info.ppsId] = r.info;
       } catch (e) { /* ignore */ }
@@ -1285,7 +1320,7 @@
           maxNumRefFrames: sps.info.maxNumRefFrames
         });
       } else if (type === 8) {
-        var pps = parsePPS(unescapeRbsp(data, u.start + 1, u.end), u.start + 1);
+        var pps = parsePPS(unescapeRbsp(data, u.start + 1, u.end), u.start + 1, ctx);
         if (pps.info) { ctx.pps = pps.info; ctx.ppsById[pps.info.ppsId] = pps.info; }
         if (pps.info && pps.info.entropyCodingModeFlag != null) {
           info.entropyCodingModeFlag = pps.info.entropyCodingModeFlag;

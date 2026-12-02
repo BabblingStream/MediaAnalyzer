@@ -10,6 +10,8 @@
  * for a GOB), so on disk:
  *   00 00 80..83  PSC (picture, 22-bit code 0x20)
  *   00 00 84..ef  GOB #1..#27 (22-bit code 0x21 .. 0x3b, third byte >> 2)
+ *   00 00 f0..f7  GN 28/29 emulation (slice structured, Annex K)
+ *   00 00 f8..fb  EOSBS (GN 30, §5.1.28); 00 00 fc..ff EOS (GN 31, §5.1.27)
  *
  * A GOB start code is 17 bits (GBSC) and the 5-bit GN follows immediately,
  * so the 22-bit value 0x20 + gn is exactly GBSC + GN — the group number is
@@ -73,6 +75,72 @@
   /** DBQUANT -> BQUANT relation (Table 6). */
   var DBQUANT_NOTES = ['(5 × QUANT)/4', '(6 × QUANT)/4', '(7 × QUANT)/4', '(8 × QUANT)/4'];
 
+  /** Table K.2 — MBA field width (picture size in macroblocks, default/RRU). */
+  var MBA_TABLE = {
+    maxMbs: [48, 99, 396, 1584, 6336, 9216],
+    bits: [6, 7, 9, 11, 13, 14],
+    maxMbsRru: [12, 30, 99, 396, 1584, 2304],
+    bitsRru: [5, 6, 7, 9, 11, 12]
+  };
+
+  /** Table K.3 — SWI field width (picture width in macroblocks). */
+  var SWI_TABLE = {
+    maxCols: [8, 11, 22, 44, 88, 128],
+    bits: [4, 4, 5, 6, 7, 7],
+    maxColsRru: [4, 6, 11, 22, 44, 64],
+    bitsRru: [3, 3, 4, 5, 6, 6]
+  };
+
+  function mbaBits(width, height, rru) {
+    var nMbs = Math.ceil((width || 176) / 16) * Math.ceil((height || 144) / 16);
+    var max = rru ? MBA_TABLE.maxMbsRru : MBA_TABLE.maxMbs;
+    var bits = rru ? MBA_TABLE.bitsRru : MBA_TABLE.bits;
+    for (var i = 0; i < max.length; i++) if (nMbs <= max[i]) return bits[i];
+    return bits[bits.length - 1];
+  }
+
+  function swiBits(width, rru) {
+    var cols = Math.ceil((width || 176) / 16);
+    var max = rru ? SWI_TABLE.maxColsRru : SWI_TABLE.maxCols;
+    var bits = rru ? SWI_TABLE.bitsRru : SWI_TABLE.bits;
+    for (var i = 0; i < max.length; i++) if (cols <= max[i]) return bits[i];
+    return bits[bits.length - 1];
+  }
+
+  /** Raw bit read without emitting a syntax row (BitReader is exported by util.js). */
+  function rawBit(sr) { return MA.BitReader.prototype.u.call(sr, 1); }
+
+  /**
+   * Table D.3 VLC (used for RPRP warping parameters, Annex P.2.2).
+   * The code is a sequence of (data, continuation) pairs: the first bit "1"
+   * means value 0; otherwise pairs with continuation 1 carry magnitude bits
+   * (MSB first, leading 1 implied) and the final pair has the sign as data
+   * and continuation 0. Returns the signed value, or null on overrun.
+   */
+  function readD3Vlc(sr, name) {
+    var start = sr.bitPos();
+    var first = rawBit(sr);
+    var magBits = [], sign = 0, guard = 0;
+    if (first !== 1) {
+      while (guard++ < 16) {
+        var d = rawBit(sr), c = rawBit(sr);
+        if (c === 1) magBits.push(d);
+        else { sign = d; break; }
+      }
+    }
+    var mag = 0;
+    for (var i = 0; i < magBits.length; i++) mag = (mag << 1) | magBits[i];
+    var absVal = first === 1 ? 0 : (1 << magBits.length) + mag;
+    var value = (sign ? -absVal : absVal);
+    var nBits = sr.bitPos() - start;
+    sr.rows.push({
+      name: name, syntax: 'vlc (Table D.3)', bits: String(nBits), value: value,
+      note: 'MVD/warping VLC, abs = ' + absVal + ' half-pixel units',
+      offset: sr.base + Math.floor(start / 8), depth: sr.depth
+    });
+    return value;
+  }
+
   /* --------------------------------------------------------- unit scanner */
 
   /**
@@ -88,14 +156,29 @@
   function scanUnits(bytes, limit) {
     var units = [];
     var cap = limit || 64;
-    for (var i = 0; i + 2 < bytes.length && units.length < cap; i++) {
-      if (bytes[i] !== 0x00 || bytes[i + 1] !== 0x00) continue;
-      var b = bytes[i + 2];
-      var code = b >> 2;
-      if (code < 0x20 || code > 0x3b) continue;
-      units.push({ off: i, code: code });
-      // Skip past the candidate so nested look-alikes are not re-reported.
-      i += 2;
+    /* 5.2.1 — start codes may sit at any bit position, so scan bit-wise for
+     * 16 zero bits followed by the 6-bit code (its MSB is always 1). */
+    var totalBits = bytes.length * 8;
+    var run = 0;
+    var skipUntil = -1;
+    /* The 22-bit window may end exactly at the payload end (EOS), so only
+     * the 6 code bits must fit. */
+    for (var bit = 0; bit + 6 <= totalBits && units.length < cap; bit++) {
+      var byte = bytes[bit >> 3] || 0;
+      var b = (byte >> (7 - (bit & 7))) & 1;
+      if (b === 0) { run++; continue; }
+      /* b === 1 — candidate end of a run of zeros. */
+      if (run >= 16 && bit > skipUntil) {
+        var code = peekBits(bytes, 0, bit, 6);
+        /* 0x20 PSC; 0x21–0x3b GOB #1..27; 0x3c/0x3d GN emulation (slice
+         * structured); 0x3e EOSBS (GN 30); 0x3f EOS (GN 31). */
+        if (code >= 0x20 && code <= 0x3f) {
+          var startBit = bit - 16;   /* 16 zeros precede the 6-bit code */
+          units.push({ off: startBit >> 3, shift: startBit & 7, code: code });
+          skipUntil = bit + 5;  // skip past the candidate
+        }
+      }
+      run = 0;
     }
     return units;
   }
@@ -118,9 +201,11 @@
    * when the bits do not validate as a picture header (used to reject random
    * 00 00 8x triples inside coded data).
    */
-  function readPictureHeader(bytes, off, base, ctx) {
+  function readPictureHeader(bytes, off, base, ctx, shift) {
     ctx = ctx || {};
     var sr = new MA.SyntaxReader(bytes, { base: base, offset: off, epb: false });
+    var s;
+    for (s = 0; s < (shift || 0); s++) rawBit(sr);   // unaligned start code
     if (sr.bitsLeft() < 38) return null;   // PSC + TR + PTYPE bits 1-8
 
     sr.group('picture_header( )');
@@ -165,6 +250,7 @@
       sr.cond('source_format != 7');
       var baseType = readBaselinePTypeFields(sr, info);
       info.pb = baseType.pb;
+      if (baseType.pb) info.type = 'PB';    // P picture carrying a B picture
       sr.endBlock();
     }
     sr.endBlock();  // ptype
@@ -175,6 +261,11 @@
       complete = readPlusPType(sr, info, ctx, peekBits(bytes, off, 38, 3));
       sr.endBlock();
     } else {
+      /* 5.1.4.5 — a picture without PLUSPTYPE switches all optional modes
+       * off; their state must not leak into the next picture's GOB/slice
+       * headers. */
+      ctx.ss = 0; ctx.rps = 0; ctx.customPcf = 0; ctx.rru = 0; ctx.umv = 0;
+      ctx.width = info.width; ctx.height = info.height;
       readQuantAndBaselineTail(sr, info);
     }
 
@@ -190,6 +281,15 @@
         sr.note(pei ? 'PSUPP follows' : 'end of spare data');
         sr.endBlock();
       }
+    }
+
+    /* K.2 — in Slice Structured mode the slice immediately following the
+     * picture start code carries only a partial slice header (no SSC/SSBI/
+     * SQUANT/GFID). It is decoded here, on the same reader. */
+    if (complete && ctx.ss && sr.bitsLeft() >= 8) {
+      sr.cond('slice_structured_mode == 1 (first slice after PSC, K.2)');
+      readSliceHeader(sr, ctx, true);
+      sr.endBlock();
     }
 
     sr.endBlock();  // picture_header
@@ -236,32 +336,40 @@
 
   /**
    * H.263+ (Annex I) PLUSPTYPE plus the optional fields that follow it
-   * (Figures 8, §5.1.4–5.1.18). Returns false when an unknown variable-length
-   * field (BCM or RPRP) was reached and the rest of the header cannot be
-   * located reliably.
+   * (Figure 8, §5.1.4–5.1.18). Returns false only when a variable-length
+   * field prevents locating the rest of the header.
    */
   function readPlusPType(sr, info, ctx, ufepPeek) {
-    sr.group('plustype( ufep = ' + ufepPeek + ' )');
+    var gi = sr.rows.length;
+    sr.group('plusptype( ufep = ' + ufepPeek + ' )');
     sr.depth++;
 
     var ufep = sr.u('ufep (update full extended PTYPE)', 3);
+    sr.rows[gi].name = 'plusptype( ufep = ' + ufep + ' )';
     sr.note(ufep === 1 ? '001 — all extended fields present'
                        : (ufep === 0 ? '000 — only MPPTYPE present' : 'reserved'));
-
+    /* UFEP == 0 — the extended state sent with the previous PLUSPTYPE stays
+     * in effect (§5.1.7, §5.1.9, §5.1.10, §5.1.13). */
     var umv = 0, sac = 0, ap = 0, aic = 0, df = 0, ss = 0, rps = 0, isd = 0;
     var aiv = 0, mq = 0, customPcf = 0, customSourceFormat = false;
 
     if (ufep === 1) {
       sr.cond('ufep == 1');
+      var oi = sr.rows.length;
       sr.group('opptype( )');
       sr.depth++;
 
       var fmt = sr.u('source_format (OPPTYPE)', 3);
       var f = OPPTYPE_FORMATS[fmt] || ['reserved', null, null];
+      sr.rows[oi].name = 'opptype( source_format = ' + fmt +
+                         (f[1] ? ', ' + f[1] + '×' + f[2] : '') + ' )';
       sr.note(fmt + ' — ' + f[0] + (f[1] ? ' ' + f[1] + '×' + f[2] : ''));
       info.format = fmt;
       info.width = f[1];
       info.height = f[2];
+      ctx.format = fmt;
+      ctx.width = f[1];
+      ctx.height = f[2];
       customSourceFormat = (fmt === 6);
 
       customPcf = sr.u('custom_picture_clock_frequency (custom PCF)', 1);
@@ -280,21 +388,22 @@
       sr.u('reserved (3 bits, always 0)', 3);
 
       sr.endBlock();  // opptype
-      ctx.customPcf = !!customPcf;
-      ctx.rps = !!rps;
       sr.endBlock();  // if ufep == 1
     }
 
+    var mi = sr.rows.length;
     sr.group('mpptype( )');
     sr.depth++;
 
     var typeCode = sr.u('picture_type_code (MPPTYPE)', 3);
     var type = PLUS_PICTURE_TYPES[typeCode] || '?';
+    sr.rows[mi].name = 'mpptype( picture_type_code = ' + typeCode + ' )';
     info.type = type;
     sr.note(type === 'PB' ? 'Improved PB-frame (Annex M)' : type + ' frame');
 
     var rpr = sr.u('reference_picture_resampling_mode (Annex P)', 1);
     var rru = sr.u('reduced_resolution_update_mode (Annex Q)', 1);
+    ctx.rru = !!rru;
     var rtype = sr.u('rounding_type', 1);
     sr.note(rtype ? 'round to nearest' : 'round to even');
     sr.u('reserved (2 bits, always 0)', 2);
@@ -302,11 +411,12 @@
     sr.note('always 1 (start code emulation prevention)');
 
     sr.endBlock();  // mpptype
-    sr.endBlock();  // plustype
+    sr.endBlock();  // plusptype
 
-    // ---- optional fields after PLUSPTYPE (Figure 8), before PQUANT ----
+    // ---- optional fields after PLUSPTYPE, in Figure 8 order ----
     var cpm = sr.u('continuous_presence_multipoint (CPM)', 1);
     info.cpm = cpm;
+    ctx.cpm = cpm;
     if (cpm === 1) {
       sr.cond('cpm == 1');
       sr.u('psbi (picture sub-bitstream indicator)', 2);
@@ -325,20 +435,22 @@
     }
 
     var pcfActive = ufep === 1 ? !!customPcf : !!(ctx && ctx.customPcf);
+    ctx.customPcf = pcfActive;
     if (pcfActive) {
       sr.cond('custom picture clock frequency in use');
       sr.u('etr (2 MSBs of the 10-bit TR)', 2);
       sr.endBlock();
     }
 
-    if (ufep === 1 && ss) {
-      sr.cond('slice_structured_mode == 1');
-      readSss(sr);
-      sr.endBlock();
-    }
+    /* Figure 8 — UUI precedes SSS. */
     if (ufep === 1 && umv) {
       sr.cond('unrestricted_motion_vector_mode == 1');
       readUui(sr);
+      sr.endBlock();
+    }
+    if (ufep === 1 && ss) {
+      sr.cond('slice_structured_mode == 1');
+      readSss(sr, ctx);
       sr.endBlock();
     }
 
@@ -358,32 +470,33 @@
     }
 
     var rpsActive = ufep === 1 ? !!rps : !!(ctx && ctx.rps);
+    ctx.rps = rpsActive;
     if (rpsActive) {
       sr.cond('reference_picture_selection');
       var trpi = sr.u('trpi (TRP present)', 1);
-      sr.note(trpi ? 'TRP follows BCI/BCM' : 'TRP absent');
-      var bci = sr.u('bci (first bit)', 1);
-      if (bci === 1) {
-        sr.cond('bci == 1 (BCM follows)');
-        readBcm(sr);
-        sr.endBlock();
-        sr.endBlock();
-        return false;   // BCM has no fixed length: stop here
-      }
-      sr.u('bci (second bit, "01" = end)', 1);
       if (trpi === 1) {
         sr.cond('trpi == 1');
         sr.u('trp (temporal reference for prediction)', 10);
         sr.endBlock();
       }
+      /* BCI/BCM chain (§5.1.16–5.1.17) — combinations may repeat. */
+      var bci = sr.u('bci', 1);
+      var guard = 0;
+      while (bci === 1 && guard++ < 8 && sr.bitsLeft() >= 16) {
+        sr.cond('bci == 1 (BCM follows)');
+        readBcm(sr, ctx);
+        bci = sr.u('bci', 1);
+        sr.note(bci ? 'another BCM follows' : 'end of back-channel messages');
+        sr.endBlock();
+      }
+      if (bci === 0) sr.u('bci (second bit, "01" = end)', 1);
       sr.endBlock();
     }
 
     if (rpr) {
       sr.cond('reference_picture_resampling_mode == 1');
-      pushNoteRow(sr, 'rprp (Annex P parameters)', 'variable', 'not decoded');
+      readRprp(sr, ctx, type);
       sr.endBlock();
-      return false;     // cannot locate PQUANT after RPRP
     }
 
     var quant = sr.u('quantizer (PQUANT)', 5);
@@ -405,6 +518,7 @@
 
   /** Custom Picture Format block (H.263 §5.1.5, 23 bits + EPAR). */
   function readCpfmt(sr, info) {
+    var gi = sr.rows.length;
     sr.group('cpfmt( )');
     sr.depth++;
     var par = sr.u('pixel_aspect_ratio (PAR code)', 4);
@@ -418,12 +532,18 @@
     info.width = width;
     info.height = height;
     sr.note(width + ' × ' + height);
+    sr.rows[gi].name = 'cpfmt( par = ' + par + ', picture = ' + width + '×' + height + ' )';
     if (par === 15) {
       sr.cond('pixel_aspect_ratio == 15 (extended PAR)');
-      sr.u('par_width', 8);
+      var ei = sr.rows.length;
+      sr.group('epar( )');
+      sr.depth++;
+      var pw = sr.u('par_width', 8);
       sr.note('0 forbidden');
-      sr.u('par_height', 8);
+      var ph = sr.u('par_height', 8);
       sr.note('0 forbidden');
+      sr.rows[ei].name = 'epar( par_width = ' + pw + ', par_height = ' + ph + ' )';
+      sr.endBlock();
       sr.endBlock();
     }
     sr.endBlock();
@@ -431,23 +551,39 @@
 
   /** CPCFC — custom picture clock frequency code (§5.1.7). */
   function readCpcfc(sr) {
+    var gi = sr.rows.length;
+    sr.group('cpcfc( )');
+    sr.depth++;
     var conv = sr.u('clock_conversion_code', 1);
     var div = sr.u('clock_divisor', 7);
     var factor = conv ? 1001 : 1000;
     var hz = div ? 1800000 / (div * factor) : null;
     sr.note(div ? (hz.toFixed(3) + ' Hz (×' + factor + ')') : '0 forbidden');
+    sr.rows[gi].name = 'cpcfc( clock_conversion_code = ' + conv +
+                       ', clock_divisor = ' + div + ' )';
+    sr.endBlock();
   }
 
   /** SSS — slice structured submode bits (§5.1.10). */
-  function readSss(sr) {
+  function readSss(sr, ctx) {
+    var gi = sr.rows.length;
+    sr.group('sss( )');
+    sr.depth++;
     var rect = sr.u('rectangular_slices', 1);
     sr.note(rect ? 'rectangular slices' : 'free-running slices');
     var arb = sr.u('arbitrary_slice_ordering', 1);
     sr.note(arb ? 'arbitrary order' : 'sequential order');
+    sr.rows[gi].name = 'sss( rectangular_slices = ' + rect +
+                       ', arbitrary_slice_ordering = ' + arb + ' )';
+    if (ctx) { ctx.ss = 1; ctx.sssRect = !!rect; ctx.sssArb = !!arb; }
+    sr.endBlock();
   }
 
   /** UUI — unlimited unrestricted motion vectors indicator (§5.1.9). */
   function readUui(sr) {
+    var gi = sr.rows.length;
+    sr.group('uui( )');
+    sr.depth++;
     var b1 = sr.u('uui (first bit)', 1);
     if (b1 === 1) {
       sr.note('range limited (Tables D.1/D.2)');
@@ -455,36 +591,221 @@
       sr.u('uui (second bit = 1)', 1);
       sr.note('range not limited except by picture size');
     }
+    sr.rows[gi].name = 'uui( range_limited = ' + b1 + ' )';
+    sr.endBlock();
   }
 
   /** RPSMF — reference picture selection mode flags (§5.1.13). */
   function readRpsmf(sr) {
+    var gi = sr.rows.length;
+    sr.group('rpsmf( )');
+    sr.depth++;
     var v = sr.u('rpsmf (3 bits)', 3);
+    sr.rows[gi].name = 'rpsmf( value = ' + v + ' )';
     sr.note({ 4: 'neither ACK nor NACK needed', 5: 'ACK needed',
               6: 'NACK needed', 7: 'both ACK and NACK needed' }[v] || 'reserved');
+    sr.endBlock();
   }
 
-  /** BCM — back-channel message, Annex N.4.2 (best effort). */
-  function readBcm(sr) {
+  /** BCM — back-channel message, Annex N.4.2. */
+  function readBcm(sr, ctx) {
+    var gi = sr.rows.length;
     sr.group('bcm( )');
     sr.depth++;
-    var bt = sr.u('bt (2 bits)', 2);
+    var bt = sr.u('bt (back-channel message type)', 2);
     sr.note(bt === 3 ? 'ACK' : bt === 2 ? 'NACK' : 'reserved');
     sr.u('urf (unreliable flag)', 1);
-    sr.u('tr (10 bits)', 10);
-    var elnumi = sr.u('elnumi (1 bit)', 1);
+    sr.u('tr (temporal reference, 10 bits)', 10);
+    var elnumi = sr.u('elnumi (ELNUM included)', 1);
     if (elnumi === 1) {
       sr.cond('elnumi == 1');
-      sr.u('elnum (4 bits)', 4);
+      sr.u('elnum (enhancement layer number)', 4);
       sr.endBlock();
     }
-    var bcpm = sr.u('bcpm (1 bit)', 1);
+    var bcpm = sr.u('bcpm (BSBI included)', 1);
     if (bcpm === 1) {
       sr.cond('bcpm == 1');
-      sr.u('bsbi (2 bits)', 2);
+      sr.u('bsbi (back-channel sub-bitstream indicator)', 2);
       sr.endBlock();
     }
-    pushNoteRow(sr, 'gn/mba (variable length)', '—', 'Annex N.4.2.9, not decoded');
+    /* Videomux submode — BCM appears inside forward data, so the emulation
+     * prevention bits and the GOB / MBA number are present (N.4.2.8/9). */
+    var mbaW = (ctx && ctx.ss)
+      ? mbaBits(ctx.width, ctx.height, ctx.rru) : 5;
+    sr.u('bepb1 (emulation prevention bit)', 1);
+    if (ctx && ctx.ss) {
+      sr.cond('slice_structured_mode == 1');
+      sr.uv('mba (macroblock address)', mbaW, 'u(v), v = ' + mbaW + ' (Table K.2)');
+      sr.endBlock();
+    } else {
+      sr.u('gn (group number)', 5);
+    }
+    sr.u('bepb2 (emulation prevention bit)', 1);
+    if (bt === 2) {
+      sr.cond('bt == "10" (NACK)');
+      sr.u('rtr (requested temporal reference)', 10);
+      sr.endBlock();
+    }
+    sr.rows[gi].name = 'bcm( bt = ' + bt + ', ' + (ctx && ctx.ss ? 'mba' : 'gn') +
+                       '_bits = ' + mbaW + ' )';
+    pushNoteRow(sr, 'bstuf (bit stuffing)', 'variable',
+                'only in a separate logical channel (N.4.2.10)');
+    sr.endBlock();
+  }
+
+  /**
+   * RPRP — reference picture resampling parameters (Annex P.2).
+   * WDA, eight warping parameters (Table D.3 VLC, or one-bit refinements for
+   * an EP spatial layer), FILL_MODE and the optional fill colour.
+   */
+  function readRprp(sr, ctx, type) {
+    var gi = sr.rows.length;
+    sr.group('rprp( )');
+    sr.depth++;
+    var wda = sr.u('wda (warping displacement accuracy)', 2);
+    sr.note(wda === 2 ? 'half-pixel accuracy' :
+            wda === 3 ? '1/16-pixel accuracy' : 'reserved');
+    var ep = (type === 'EP');
+    var fill = 3;
+    if (ep) {
+      sr.cond('picture_type_code == "101" (EP-picture)');
+      sr.note('EP layer — warping parameters are refined from the reference ' +
+              'layer (spatial) or inherited (SNR); the in-band distinction ' +
+              'cannot be made, one-bit refinements are shown');
+      sr.group('for( i = 0; i < 8; i++ ) {');
+      sr.depth++;
+      for (var k = 0; k < 8; k++) sr.u('warping_parameter_refinement[' + k + ']', 1);
+      sr.endBlock();
+      sr.endBlock();
+    } else {
+      sr.cond('picture_type_code != "101"');
+      sr.group('for( i = 0; i < 8; i++ ) {', 'Table D.3 VLC');
+      sr.depth++;
+      var prev = null;
+      for (var i = 0; i < 8; i++) {
+        var v = readD3Vlc(sr, 'warping_parameter[' + i + ']');
+        /* P.2.2 — after each pair of warping parameters an emulation
+         * prevention bit is added when both values are the all-zero
+         * codeword (+1 in half-pixel units). */
+        if (i % 2 === 1 && prev === 1 && v === 1) {
+          sr.cond('both warping parameters of the pair == +1');
+          sr.u('emulation_prevention_bit', 1);
+          sr.endBlock();
+        }
+        prev = v;
+      }
+      sr.endBlock();
+      sr.endBlock();
+      fill = sr.u('fill_mode', 2);
+      sr.note(['fill with colour', 'fill with black', 'fill with grey',
+               'replicate edge samples'][fill]);
+      if (fill === 0) {
+        sr.cond('fill_mode == "00" (colour)');
+        var fi = sr.rows.length;
+        sr.group('fill_color( )');
+        sr.depth++;
+        sr.u('y_fill', 8);
+        sr.u('cb_epb (emulation prevention bit)', 1);
+        sr.u('cb_fill', 8);
+        sr.u('cr_epb (emulation prevention bit)', 1);
+        sr.u('cr_fill', 8);
+        sr.endBlock();
+        sr.endBlock();
+      }
+    }
+    sr.rows[gi].name = 'rprp( wda = ' + wda +
+                       (ep ? ', EP picture' : ', fill_mode = ' + fill) + ' )';
+    sr.endBlock();
+  }
+
+  /**
+   * Annex N (NEWPRED) fields appended to a GOB or slice header
+   * (Figures N.2 / N.3): TRI, TR, TRPI, TRP, BCI and BCM.
+   */
+  function readNewpred(sr, ctx) {
+    sr.cond('reference_picture_selection (Annex N) in use');
+    var gi = sr.rows.length;
+    sr.group('newpred_fields( )');
+    sr.depth++;
+    var tri = sr.u('tri (TR present)', 1);
+    if (tri === 1) {
+      sr.cond('tri == 1');
+      sr.u('tr (temporal reference)', ctx.customPcf ? 10 : 8);
+      sr.endBlock();
+    }
+    var trpi = sr.u('trpi (TRP present)', 1);
+    if (trpi === 1) {
+      sr.cond('trpi == 1');
+      sr.u('trp (temporal reference for prediction)', 10);
+      sr.endBlock();
+    }
+    var bci = sr.u('bci', 1);
+    var guard = 0;
+    while (bci === 1 && guard++ < 4 && sr.bitsLeft() >= 16) {
+      sr.cond('bci == 1 (BCM follows)');
+      readBcm(sr, ctx);
+      bci = sr.u('bci', 1);
+      sr.note(bci ? 'another BCM follows' : 'end of back-channel messages');
+      sr.endBlock();
+    }
+    if (bci === 0) sr.u('bci (second bit, "01" = end)', 1);
+    sr.rows[gi].name = 'newpred_fields( tri = ' + tri + ', trpi = ' + trpi + ' )';
+    sr.endBlock();
+    sr.endBlock();
+  }
+
+  /**
+   * slice_header( ) — Annex K Figure K.1. `first` marks the slice that
+   * follows the picture start code: per K.2 only the emulation prevention
+   * bits (SEPB1/SEPB3, conditionally SEPB2), MBA and — in the Rectangular
+   * Slice submode — SWI are present (no SSC/SSBI/SQUANT/GFID).
+   */
+  function readSliceHeader(sr, ctx, first) {
+    var width = (ctx && ctx.width) || 176;
+    var height = (ctx && ctx.height) || 144;
+    var cpm = (ctx && ctx.cpm) || 0;
+    var rs = (ctx && ctx.sssRect) || 0;
+    var rru = (ctx && ctx.rru) || 0;
+    var mbaW = mbaBits(width, height, rru);
+    var swiW = swiBits(width, rru);
+    var gi = sr.rows.length;
+    sr.group('slice_header( first_slice = ' + (first ? 1 : 0) +
+             ', mba_bits = ' + mbaW + ', rs = ' + rs + ', cpm = ' + cpm + ' )');
+    sr.depth++;
+    if (!first) {
+      sr.u('slice_start_code (SSC)', 17);
+      var gn = sr.u('group_number (GN emulation)', 5);
+      sr.note('GN ' + gn + ' emulated in the slice header (K.2)');
+    }
+    sr.u('sepb1 (emulation prevention bit)', 1);
+    if (!first && cpm) {
+      sr.cond('cpm == 1');
+      sr.u('ssbi (slice sub-bitstream indicator)', 4);
+      sr.endBlock();
+    }
+    sr.uv('mba (macroblock address)', mbaW, 'u(v), v = ' + mbaW + ' (Table K.2)');
+    /* K.2.6 — SEPB2 guards start code emulation after the wide MBA field. */
+    var sepb2 = first ? !!rs : ((mbaW > 11 && !cpm) || (mbaW > 9 && !!cpm));
+    if (sepb2) {
+      sr.cond(first ? 'rectangular_slices == 1 (first slice)'
+                   : 'MBA field width > ' + (cpm ? 9 : 11) + ' bits');
+      sr.u('sepb2 (emulation prevention bit)', 1);
+      sr.endBlock();
+    }
+    if (!first) {
+      sr.u('squant (slice quantizer)', 5);
+    }
+    if (rs) {
+      sr.cond('rectangular_slices == 1');
+      sr.uv('swi (slice width indication)', swiW,
+            'u(v), v = ' + swiW + ' (Table K.3)');
+      sr.endBlock();
+    }
+    sr.u('sepb3 (emulation prevention bit)', 1);
+    if (!first) {
+      sr.u('gfid (gob frame id)', 2);
+      if (ctx && ctx.rps) readNewpred(sr, ctx);
+    }
     sr.endBlock();
   }
 
@@ -503,10 +824,15 @@
    * the 22-bit start code, so only GSBI (when CPM = 1), GFID and GQUANT
    * remain.
    */
-  function readGobHeader(unit, bytes, off, base, ctx) {
+  function readGobHeader(unit, bytes, off, base, ctx, shift) {
     var gn = unit.code - 0x20;
     var sr = new MA.SyntaxReader(bytes, { base: base, offset: off, epb: false });
-    sr.group('gob_header( group_number = ' + gn + ' )');
+    var s;
+    for (s = 0; s < (shift || 0); s++) rawBit(sr);   // unaligned start code
+    var gi = sr.rows.length;
+    sr.group('gob_header( group_number = ' + gn +
+             ', cpm = ' + (ctx && ctx.cpm ? 1 : 0) +
+             ', rps = ' + (ctx && ctx.rps ? 1 : 0) + ' )');
     sr.depth++;
     var gbsc = sr.u('group_start_code (GBSC)', 17);
     sr.note(gbsc === 1 ? '0x00001' : 'invalid');
@@ -521,8 +847,35 @@
     sr.u('gfid (gob frame id)', 2);
     var gq = sr.u('gquant', 5);
     sr.note(gq === 0 ? 'forbidden' : 'QP ' + gq);
+    if (ctx && ctx.rps) readNewpred(sr, ctx);
     sr.endBlock();
     return [MA.synSection('group_of_block #' + gn, 'GQUANT ' + gq, sr.rows)];
+  }
+
+  /** End-of-sequence codes — EOS (GN = 31) and EOSBS (GN = 30) + ESBI. */
+  function readEosUnit(u, bytes, off, base, shift) {
+    var gn = u.code - 0x20;
+    var sr = new MA.SyntaxReader(bytes, { base: base, offset: off, epb: false });
+    var s;
+    for (s = 0; s < (shift || 0); s++) rawBit(sr);   // unaligned start code
+    var gi = sr.rows.length;
+    sr.group(gn === 31 ? 'eos( )' : 'eosbs_esbi( )');
+    sr.depth++;
+    var gbsc = sr.u('group_start_code (GBSC)', 17);
+    sr.note(gbsc === 1 ? '0x00001' : 'invalid');
+    var gnField = sr.u('group_number (GN)', 5);
+    if (gn === 31) {
+      sr.rows[gi].name = 'eos( group_number = 31 )';
+      sr.note(gnField === 31 ? '31 — end of sequence (§5.1.27)' : 'unexpected GN');
+    } else {
+      sr.cond('gn == 30 (EOSBS, §5.1.28)');
+      sr.u('reserved_zero_bit', 1);
+      sr.u('esbi (end-of-sub-bitstream indicator)', 2);
+      sr.endBlock();
+    }
+    sr.endBlock();
+    return [MA.synSection(gn === 31 ? 'end_of_sequence' : 'end_of_sub_bitstream',
+                          'GN ' + gn, sr.rows)];
   }
 
   /* ------------------------------------------------------------- assembly */
@@ -545,7 +898,7 @@
       var ubase = base + u.off;
       try {
         if (u.code === 0x20) {
-          var pic = readPictureHeader(payload, u.off, ubase, ctx);
+          var pic = readPictureHeader(payload, u.off, ubase, ctx, u.shift);
           if (!pic) continue;                       // look-alike inside coded data
           ctx.picture = pic.info;
           ctx.cpm = pic.info.cpm ? 1 : 0;
@@ -560,8 +913,20 @@
             tables.push(MA.synSection('picture_header (later picture)',
               (pic.info.type || '?') + ' frame', pic.rows));
           }
+        } else if (u.code >= 0x21 && u.code <= 0x3d && ctx.ss) {
+          /* K.2 — in Slice Structured mode the start codes emulate GN values
+           * and begin slice headers, not GOB headers. */
+          var ssr = new MA.SyntaxReader(payload, { base: ubase, offset: u.off,
+                                                   epb: false });
+          var sb;
+          for (sb = 0; sb < (u.shift || 0); sb++) rawBit(ssr);
+          readSliceHeader(ssr, ctx, false);
+          tables.push(MA.synSection('slice_header',
+            'SSC + GN ' + (u.code - 0x20), ssr.rows));
         } else if (u.code >= 0x21 && u.code <= 0x3b) {
-          tables.push.apply(tables, readGobHeader(u, payload, u.off, ubase, ctx));
+          tables.push.apply(tables, readGobHeader(u, payload, u.off, ubase, ctx, u.shift));
+        } else if (u.code === 0x3e || u.code === 0x3f) {
+          tables.push.apply(tables, readEosUnit(u, payload, u.off, ubase, u.shift));
         }
       } catch (e) {
         tables.push(MA.synSection('unit @ ' + MA.hex(ubase, 8), 'parse error', [{

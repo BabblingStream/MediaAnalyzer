@@ -152,7 +152,7 @@
 
   var VISUAL_ENTRIES = {
     avc1: 1, avc2: 1, avc3: 1, avc4: 1, hvc1: 1, hev1: 1, hvc2: 1, hev2: 1,
-    vvc1: 1, vvi1: 1, av01: 1, av1x: 1, vp08: 1, vp09: 1, mp4v: 1, s263: 1,
+    vvc1: 1, vvi1: 1, av01: 1, av1x: 1, vp08: 1, vp09: 1, mp4v: 1, s263: 1, h263: 1,
     encv: 1, mjpg: 1, jpeg: 1, png: 1, 'dvav': 1, 'dva1': 1, 'dvhe': 1, 'dvh1': 1,
     resv: 1, j420: 1
   };
@@ -220,7 +220,7 @@
     hvc2: 'H.265 / HEVC (layered)', hev2: 'H.265 / HEVC (layered)',
     vvc1: 'H.266 / VVC', vvi1: 'H.266 / VVC (in-band parameter sets)',
     av01: 'AV1', av1x: 'AV1', vp08: 'VP8', vp09: 'VP9', mp4v: 'MPEG-4 Visual',
-    s263: 'H.263', mp4a: 'AAC (MPEG-4 Audio)', 'ac-3': 'AC-3 (Dolby Digital)',
+    s263: 'H.263', h263: 'H.263', mp4a: 'AAC (MPEG-4 Audio)', 'ac-3': 'AC-3 (Dolby Digital)',
     'ec-3': 'E-AC-3 (Dolby Digital Plus)', 'ac-4': 'AC-4', Opus: 'Opus', fLaC: 'FLAC',
     alac: 'Apple Lossless', dtsc: 'DTS', dtsh: 'DTS-HD', dtsl: 'DTS-HD Master',
     dtse: 'DTS Express', samr: 'AMR-NB', sawb: 'AMR-WB', twos: 'PCM (big endian)',
@@ -238,6 +238,7 @@
     av01: ['av1', 'video'], av1x: ['av1', 'video'],
     vp08: ['vp8', 'video'], vp09: ['vp9', 'video'],
     mp4v: ['mpeg4', 'video'],
+    s263: ['h263', 'video'], h263: ['h263', 'video'],
     mp4a: ['aac', 'audio'], Opus: ['opus', 'audio'], fLaC: ['flac', 'audio'],
     'ac-3': [null, 'audio'], 'ec-3': [null, 'audio'], alac: [null, 'audio'],
     twos: [null, 'audio'], sowt: [null, 'audio'], lpcm: [null, 'audio']
@@ -3296,6 +3297,78 @@
     return null;
   }
 
+  /**
+   * Parse the first VCL NAL of an H.264 sample (length-prefixed) to read
+   * slice_type, so P and B pictures are told apart instead of both being
+   * reported as "P/B". In-band SPS/PPS are fed into ctx when the avcC arrays
+   * did not provide them.
+   */
+  function h264SamplePictureType(codec, ctx, data, offset, size, lengthSize) {
+    if (!codec || !data || !size) return null;
+    ctx = ctx || {};
+    var p = offset, end = offset + size, ls = lengthSize || 4;
+    while (p + ls + 1 <= end) {
+      var len = 0;
+      for (var i = 0; i < ls; i++) len = len * 256 + data[p + i];
+      var hdr = p + ls;
+      if (len < 1 || hdr + len > end) break;
+      var t = data[hdr] & 0x1f;
+      try {
+        if (t === 1 || t === 2 || t === 5 || t === 19 || t === 20) {
+          var res = codec.parseNAL(data, hdr, hdr + len, ctx);
+          var st = res && res.info && res.info.sliceType;
+          return (st && /^[IPBS]$/.test(st)) ? st : null;
+        }
+        if (t === 7 && !ctx.sps) {
+          var sps = codec.parseNAL(data, hdr, hdr + len, ctx);
+          if (sps && sps.info && sps.info.kind === 'sps') ctx.sps = sps.info;
+        } else if (t === 8 && !ctx.pps) {
+          var pps = codec.parseNAL(data, hdr, hdr + len, ctx);
+          if (pps && pps.info && pps.info.kind === 'pps') ctx.pps = pps.info;
+        }
+      } catch (e) { return null; }
+      p = hdr + len;
+    }
+    return null;
+  }
+
+  /**
+   * Same for H.265 samples: read slice_type from the first VCL NAL so P and B
+   * are distinguished. Parameter sets found in-band top up ctx when hev1/
+   * hvcC carried none.
+   */
+  function hevcSamplePictureType(codec, ctx, data, offset, size, lengthSize) {
+    if (!codec || !data || !size) return null;
+    ctx = ctx || {};
+    var p = offset, end = offset + size, ls = lengthSize || 4;
+    while (p + ls + 2 <= end) {
+      var len = 0;
+      for (var i = 0; i < ls; i++) len = len * 256 + data[p + i];
+      var hdr = p + ls;
+      if (len < 2 || hdr + len > end) break;
+      var t = (data[hdr] >> 1) & 0x3f;
+      try {
+        if (t <= 31) {
+          var res = codec.parseNAL(data, hdr, hdr + len, ctx);
+          var st = res && res.info && res.info.sliceType;
+          return (st && /^[IPB]$/.test(st)) ? st : null;
+        }
+        if (t === 32 && !ctx.vps) {
+          var vps = codec.parseNAL(data, hdr, hdr + len, ctx);
+          if (vps && vps.info && vps.info.kind === 'vps') ctx.vps = vps.info;
+        } else if (t === 33 && !ctx.sps) {
+          var sps = codec.parseNAL(data, hdr, hdr + len, ctx);
+          if (sps && sps.info && sps.info.kind === 'sps') ctx.sps = sps.info;
+        } else if (t === 34 && !ctx.pps) {
+          var pps = codec.parseNAL(data, hdr, hdr + len, ctx);
+          if (pps && pps.info && pps.info.kind === 'pps') ctx.pps = pps.info;
+        }
+      } catch (e) { return null; }
+      p = hdr + len;
+    }
+    return null;
+  }
+
   function buildTrack(tk, P, result, data) {
     var cfg = tk.config || {};
     var st = tk.samples || {};
@@ -3451,18 +3524,34 @@
       }
     }
 
+    var h264Codec = (kind === 'video' && track.codec === 'h264') ? MA.getCodec('h264') : null;
+    var h265Codec = (kind === 'video' && track.codec === 'h265') ? MA.getCodec('h265') : null;
+    var h263Codec = (kind === 'video' && track.codec === 'h263') ? MA.getCodec('h263') : null;
+    var nalCtx = cfg.avcc ? cfg.avcc.ctx : (cfg.hvcc ? cfg.hvcc.ctx : null);
+
     for (var fi = 0; fi < cap; fi++) {
       var isKey;
       if (syncSet) isKey = !!syncSet[fi + 1];
       else isKey = (fi === 0) || undefined;
       var typeLabel;
-      var vvcType = null, sliceType = null;
+      var vvcType = null, sliceType = null, sampleType = null;
+      var sOff = sampleOffsets[fi] || baseOffset;
+      var sSize = sizes[fi] || 0;
       if (kind === 'video' && track.codec === 'h266') {
-        var vOff = sampleOffsets[fi] || baseOffset;
-        var vSize = sizes[fi] || 0;
         var vLs = (cfg.vvcc && cfg.vvcc.lengthSize) || 4;
-        sliceType = vvcSamplePictureType(vvcCodec, vvcCtx, data, vOff, vSize, vLs);
-        vvcType = vvcSampleType(data, vOff, vSize, vLs);
+        sliceType = vvcSamplePictureType(vvcCodec, vvcCtx, data, sOff, sSize, vLs);
+        vvcType = vvcSampleType(data, sOff, sSize, vLs);
+      } else if (h264Codec) {
+        sampleType = h264SamplePictureType(h264Codec, nalCtx, data, sOff, sSize,
+          (cfg.avcc && cfg.avcc.lengthSize) || 4);
+      } else if (h265Codec) {
+        sampleType = hevcSamplePictureType(h265Codec, nalCtx, data, sOff, sSize,
+          (cfg.hvcc && cfg.hvcc.lengthSize) || 4);
+      } else if (h263Codec && h263Codec.probePicture) {
+        try {
+          var picInfo = h263Codec.probePicture(data.subarray(sOff, sOff + sSize));
+          if (picInfo && picInfo.type) sampleType = picInfo.type;
+        } catch (e) { sampleType = null; }
       }
       if (kind === 'video') {
         if (sliceType) {
@@ -3471,6 +3560,9 @@
         } else if (vvcType) {
           typeLabel = vvcType;
           if (!syncSet) isKey = vvcType === 'I';
+        } else if (sampleType) {
+          typeLabel = sampleType;
+          if (!syncSet) isKey = sampleType === 'I';
         } else {
           typeLabel = syncSet ? (isKey ? 'I' : 'P/B') : (fi === 0 ? 'I' : '—');
         }
@@ -3500,10 +3592,10 @@
                       (cfg.vvcc && cfg.vvcc.lengthSize) || 4,
           ctxKey: ctxKey
         };
-      } else if (kind === 'video' && cfg.codecId === 'mpeg4') {
-        // MPEG-4 Visual samples are start-code framed (VOP data), not
-        // length-prefixed — the codec module scans the start codes itself.
-        fr.syn = { codec: 'mpeg4', kind: 'raw', offset: fr.offset, size: fr.size, base: fr.offset, ctxKey: ctxKey };
+      } else if (kind === 'video' && (cfg.codecId === 'mpeg4' || cfg.codecId === 'h263')) {
+        // MPEG-4 Visual / H.263 samples are start-code framed (VOP/picture
+        // data), not length-prefixed — the codec module scans the start codes.
+        fr.syn = { codec: cfg.codecId, kind: 'raw', offset: fr.offset, size: fr.size, base: fr.offset, ctxKey: ctxKey };
       } else if (kind === 'video' && cfg.codecId) {
         fr.syn = { codec: cfg.codecId, kind: 'sample', offset: fr.offset, size: fr.size, base: fr.offset, lengthSize: 4, ctxKey: ctxKey };
       } else if (cfg.asc) {
@@ -3553,6 +3645,10 @@
       var vvcCodec = cfg.codecId === 'h266' ? MA.getCodec('h266') : null;
       var vvcCtx = cfg.vvcc ? (cfg.vvcc.ctx || null) : null;
       var vvcLenChecked = false;
+      var h264Codec = cfg.codecId === 'h264' ? MA.getCodec('h264') : null;
+      var h265Codec = cfg.codecId === 'h265' ? MA.getCodec('h265') : null;
+      var h263Codec = cfg.codecId === 'h263' ? MA.getCodec('h263') : null;
+      var nalCtx = cfg.avcc ? cfg.avcc.ctx : (cfg.hvcc ? cfg.hvcc.ctx : null);
       var ctxKey = trackId + ':' + (cfg.codecId || '');
       if (cfg.avcc || cfg.hvcc || cfg.vvcc || cfg.asc || cfg.ctx) {
         result.codecContexts[ctxKey] = cfg.avcc ? cfg.avcc.ctx :
@@ -3605,6 +3701,19 @@
                 if (vType === 'I') isKey = true;
               }
             }
+          } else if (kind === 'video' && h264Codec) {
+            var h264Type = h264SamplePictureType(h264Codec, nalCtx, data, offset, size,
+              (cfg.avcc && cfg.avcc.lengthSize) || 4);
+            if (h264Type) typeLabel = h264Type;
+          } else if (kind === 'video' && h265Codec) {
+            var h265Type = hevcSamplePictureType(h265Codec, nalCtx, data, offset, size,
+              (cfg.hvcc && cfg.hvcc.lengthSize) || 4);
+            if (h265Type) typeLabel = h265Type;
+          } else if (kind === 'video' && h263Codec && h263Codec.probePicture) {
+            try {
+              var pic = h263Codec.probePicture(data.subarray(offset, offset + size));
+              if (pic && pic.type) typeLabel = pic.type;
+            } catch (e) { /* keep the container label */ }
           }
 
           var fr = {

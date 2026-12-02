@@ -502,10 +502,13 @@
       tables = [synSection(label + ' (structural)', nalTypeName(codecId, entry.hdr.type) +
         ' @ ' + hex(u.sc, 8) + ', ' + u.len + ' bytes', rows)];
     }
+    var nalName = nalTypeName(codecId, entry.hdr.type);
     return {
       track: 1,
       index: 0,
-      type: 'header',
+      // Keep kind 'header' for the filter chip, but surface the real NAL type
+      // (VPS / SPS / PPS …) in the frame table instead of a generic "header".
+      type: nalName,
       kind: 'header',
       codec: codecId,
       offset: u.sc,
@@ -514,7 +517,7 @@
       dtsSec: null,
       durationSec: null,
       keyframe: false,
-      label: label + ' (' + nalTypeName(codecId, entry.hdr.type) + ')',
+      label: label + ' (nal_unit_type ' + entry.hdr.type + ')',
       tables: tables,
       syn: undefined
     };
