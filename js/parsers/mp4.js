@@ -87,6 +87,8 @@
     'xml ': 'XML Container Box', bxml: 'Binary XML Container Box',
     fiin: 'FD Item Information Box', paen: 'Partition Entry Box',
     vmhd: 'Video Media Header Box', smhd: 'Sound Media Header Box',
+    gmhd: 'Base Media Information Header Box', gmin: 'Base Media Info Box',
+    text: 'Text Media Information Box',
     hmhd: 'Hint Media Header Box', nmhd: 'Null Media Header Box', sthd: 'Subtitle Media Header Box',
     hinf: 'Hint Statistics Box', hnti: 'Hint Information Box', ludt: 'Loudness Box',
     kind: 'Track Kind Box', tsel: 'Track Selection Box', strd: 'Sub-Track Definition Box',
@@ -133,7 +135,7 @@
 
   /** Boxes whose payload is a list of child boxes. */
   var CONTAINERS = {
-    moov: 1, trak: 1, edts: 1, mdia: 1, minf: 1, dinf: 1, stbl: 1, udta: 1,
+    moov: 1, trak: 1, edts: 1, mdia: 1, minf: 1, gmhd: 1, dinf: 1, stbl: 1, udta: 1,
     moof: 1, traf: 1, mvex: 1, mfra: 1, sinf: 1, schi: 1, iprp: 1, ipco: 1,
     iref: 1, grpl: 1, rmra: 1, rmda: 1, ilst: 1, strk: 1, tapt: 1,
     tref: 1, trgr: 1, meco: 1, etyp: 1, hinf: 1, hnti: 1, ludt: 1,
@@ -224,7 +226,7 @@
     'ec-3': 'E-AC-3 (Dolby Digital Plus)', 'ac-4': 'AC-4', Opus: 'Opus', fLaC: 'FLAC',
     alac: 'Apple Lossless', dtsc: 'DTS', dtsh: 'DTS-HD', dtsl: 'DTS-HD Master',
     dtse: 'DTS Express', samr: 'AMR-NB', sawb: 'AMR-WB', twos: 'PCM (big endian)',
-    sowt: 'PCM (little endian)', lpcm: 'PCM', text: '3GPP Timed Text',
+    sowt: 'PCM (little endian)', lpcm: 'PCM', text: 'QuickTime Text',
     tx3g: '3GPP Timed Text', wvtt: 'WebVTT', stpp: 'TTML', c608: 'CEA-608',
     c708: 'CEA-708', encv: 'Encrypted video', enca: 'Encrypted audio',
     avif: 'AVIF image', heic: 'HEIF image', heix: 'HEIF image', mif1: 'HEIF image'
@@ -1002,6 +1004,29 @@
           0x60 + ((copyrightLanguage >> 5) & 0x1f),
           0x60 + (copyrightLanguage & 0x1f)), ps + 4, 2);
         MA.nodeField(node, 'copyright', readUtf8(data, ps + 6, pe), ps + 6, pe - ps - 6);
+        return true;
+      }
+      case 'gmin': {
+        if (pe - ps < 16) { payloadFields(node, br, ps, pe); return true; }
+        readFull(br, ps, node);
+        var gp = ps + 4;
+        MA.nodeField(node, 'graphicsmode', br.u16at(gp), gp, 2);
+        MA.nodeField(node, 'opcolor', [br.u16at(gp + 2), br.u16at(gp + 4), br.u16at(gp + 6)].join(' '),
+                     gp + 2, 6);
+        var gminBalance = br.u16at(gp + 8);
+        MA.nodeField(node, 'balance', (gminBalance >= 0x8000 ? gminBalance - 0x10000 : gminBalance) / 256,
+                     gp + 8, 2);
+        MA.nodeField(node, 'reserved', br.u16at(gp + 10), gp + 10, 2);
+        return true;
+      }
+      case 'text': {
+        // QuickTime text media information is a MatrixRecord, not a text string.
+        if (pe - ps >= 36) {
+          MA.nodeField(node, 'matrix', matrixString(br, ps), ps, 36);
+          if (pe > ps + 36) payloadFields(node, br, ps + 36, pe);
+        } else {
+          payloadFields(node, br, ps, pe);
+        }
         return true;
       }
       case 'vmhd': case 'smhd': case 'hmhd': case 'nmhd': case 'sthd': {
@@ -2241,6 +2266,37 @@
           tk.config.codecType = tk.config.codecType || entryType;
           tk.config.kind = 'hint';
         }
+      } else if (entryType === 'text') {
+        // QuickTime TextDescription (distinct from the ISO/3GPP tx3g entry).
+        p += 6;
+        MA.nodeField(en, 'data_reference_index', br.u16at(p), p, 2); p += 2;
+        if (p + 43 <= entryEnd) {
+          MA.nodeField(en, 'display_flags', '0x' + MA.pad(br.u32at(p).toString(16), 8, '0'), p, 4); p += 4;
+          MA.nodeField(en, 'text_justification', br.u32at(p) | 0, p, 4); p += 4;
+          MA.nodeField(en, 'background_color', [br.u16at(p), br.u16at(p + 2), br.u16at(p + 4)].join(', '), p, 6); p += 6;
+          var textRect = [];
+          for (var ri = 0; ri < 4; ri++) textRect.push((br.u16at(p + ri * 2) << 16) >> 16);
+          MA.nodeField(en, 'default_text_box', textRect.join(', '), p, 8); p += 8;
+          MA.nodeField(en, 'reserved', hexBytes(br, p, 8), p, 8); p += 8;
+          MA.nodeField(en, 'font_number', br.u16at(p), p, 2); p += 2;
+          MA.nodeField(en, 'font_face', br.u16at(p), p, 2); p += 2;
+          MA.nodeField(en, 'reserved2', br.u8at(p), p, 1); p += 1;
+          MA.nodeField(en, 'reserved3', br.u16at(p), p, 2); p += 2;
+          MA.nodeField(en, 'foreground_color', [br.u16at(p), br.u16at(p + 2), br.u16at(p + 4)].join(', '), p, 6); p += 6;
+          if (p < entryEnd) {
+            var fontNameLength = br.u8at(p);
+            var fontNameEnd = Math.min(entryEnd, p + 1 + fontNameLength);
+            MA.nodeField(en, 'text_name', readUtf8(br.u8, p + 1, fontNameEnd) || '(empty)', p, fontNameEnd - p);
+            p = fontNameEnd;
+          }
+        } else {
+          payloadFields(en, br, p, entryEnd);
+          p = entryEnd;
+        }
+        if (tk) {
+          tk.config.codecType = tk.config.codecType || entryType;
+          tk.config.kind = 'subtitle';
+        }
       } else if (entryType === 'tx3g') {
         p += 6;
         MA.nodeField(en, 'data_reference_index', br.u16at(p), p, 2); p += 2;
@@ -2299,7 +2355,7 @@
       // (raw video such as j420, vendor sound descriptions), so verify first.
       var knownEntry = VISUAL_ENTRIES[entryType] || IMAGE_ENTRIES[entryType] ||
                        AUDIO_ENTRIES[entryType] || HINT_ENTRIES[entryType] ||
-                       entryType === 'tx3g' || entryType === 'wvtt' || entryType === 'stpp' ||
+                       entryType === 'tx3g' || entryType === 'text' || entryType === 'wvtt' || entryType === 'stpp' ||
                        entryType === 'stxt' || entryType === 'metx' || entryType === 'mett' ||
                        entryType === 'sbtt';
       if (p + 8 <= entryEnd && (knownEntry || isBoxChain(br, p, entryEnd))) {
