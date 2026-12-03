@@ -34,6 +34,7 @@
     bindKeyboard();
 
     MA.i18n.applyDOM();
+    bindSidebarToggle();
     MA.i18n.onchange(function () { MA.ui.rerender(); });
 
     // Each view module registers an `init` hook for its own widgets.
@@ -78,6 +79,45 @@
         MA.ui.showView(btn.dataset.view);
       });
     }
+  }
+
+  function bindSidebarToggle() {
+    var nav = MA.ui.$('sideNav');
+    var button = MA.ui.$('btnToggleSidebar');
+    if (!nav || !button) return;
+
+    function update() {
+      var collapsed = nav.classList.contains('collapsed');
+      var label = MA.ui.t(collapsed ? 'ov.expand' : 'ov.collapse');
+      button.setAttribute('aria-label', label);
+      button.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      button.title = label;
+
+      // Keep icon-only navigation understandable when its text is hidden.
+      var items = nav.querySelectorAll('.menu-item');
+      for (var i = 0; i < items.length; i++) {
+        var text = items[i].querySelector('span');
+        if (!text) continue;
+        items[i].title = text.textContent;
+        items[i].setAttribute('aria-label', text.textContent);
+      }
+    }
+
+    button.addEventListener('click', function () {
+      nav.classList.toggle('collapsed');
+      update();
+    });
+    MA.i18n.onchange(update);
+
+    var compact = root.matchMedia ? root.matchMedia('(max-width: 1080px)') : null;
+    if (compact) {
+      nav.classList.toggle('collapsed', compact.matches);
+      compact.addEventListener('change', function () {
+        nav.classList.toggle('collapsed', compact.matches);
+        update();
+      });
+    }
+    update();
   }
 
   function bindFilePickers() {

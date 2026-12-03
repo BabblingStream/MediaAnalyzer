@@ -226,7 +226,7 @@
 
   function selectFrame(ctx, index) {
     state.selectedIndex = index;
-    var frame = (ctx.result.frames || [])[index];
+    var frame = filtered(ctx)[index];
     ctx.selectedFrame = frame;
     render(ctx);
     renderDetail(ctx, frame);
@@ -473,7 +473,63 @@
 
   /* ---------------------------------------------------------------- init */
 
+  function initResizer() {
+    var split = MA.ui.$('frameSplit');
+    var left = MA.ui.$('frameListPane');
+    var handle = MA.ui.$('frameResizer');
+    if (!split || !left || !handle) return;
+
+    var pointerId = null;
+    var startX = 0;
+    var startWidth = 0;
+
+    function setWidth(value) {
+      var available = split.getBoundingClientRect().width - handle.getBoundingClientRect().width;
+      if (available <= 0) return;
+      var minLeft = Math.min(280, available / 2);
+      var minRight = Math.min(320, available / 2);
+      var width = Math.max(minLeft, Math.min(value, available - minRight));
+      var percent = width / available * 100;
+      split.style.setProperty('--frame-list-width', percent + '%');
+      handle.setAttribute('aria-valuenow', String(Math.round(percent)));
+      handle.setAttribute('aria-valuemin', String(Math.round(minLeft / available * 100)));
+      handle.setAttribute('aria-valuemax', String(Math.round((available - minRight) / available * 100)));
+    }
+
+    function endDrag(ev) {
+      if (pointerId === null || ev.pointerId !== pointerId) return;
+      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+      pointerId = null;
+      handle.classList.remove('active');
+      root.document.body.classList.remove('frame-resizing');
+    }
+
+    handle.addEventListener('pointerdown', function (ev) {
+      if (ev.button !== 0 || pointerId !== null) return;
+      ev.preventDefault();
+      pointerId = ev.pointerId;
+      startX = ev.clientX;
+      startWidth = left.getBoundingClientRect().width;
+      handle.setPointerCapture(pointerId);
+      handle.classList.add('active');
+      root.document.body.classList.add('frame-resizing');
+    });
+    handle.addEventListener('pointermove', function (ev) {
+      if (ev.pointerId !== pointerId) return;
+      setWidth(startWidth + ev.clientX - startX);
+    });
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+    handle.addEventListener('keydown', function (ev) {
+      var delta = ev.key === 'ArrowLeft' ? -16 : ev.key === 'ArrowRight' ? 16 : 0;
+      if (!delta) return;
+      ev.preventDefault();
+      setWidth(left.getBoundingClientRect().width + delta);
+    });
+  }
+
   function init() {
+    initResizer();
     var tabs = MA.ui.$('frameTabs');
     if (!tabs) return;
     tabs.addEventListener('click', function (ev) {
