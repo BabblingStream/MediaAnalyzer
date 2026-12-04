@@ -566,14 +566,21 @@
     /** Read n bits, least significant bit first. */
     u: function (n) {
       if (n <= 0) return 0;
+      if (n > 16) {
+        /* Read wide fields in halves: accumulating more than 32 bits in the
+         * 32-bit _bits register silently loses the carries of the extra bits. */
+        var lo = BitReaderLSB.prototype.u.call(this, 16);
+        var hi = BitReaderLSB.prototype.u.call(this, n - 16);
+        return (lo + hi * 65536) >>> 0;
+      }
       while (this._n < n) {
         if (this.p >= this.end) { this.overrun = true; break; }
         this._bits |= this.u8[this.p++] << this._n;
         this._n += 8;
       }
       var take = Math.min(n, this._n);
-      var v = take >= 32 ? (this._bits >>> 0) : ((this._bits & ((1 << take) - 1)) >>> 0);
-      this._bits = take >= 32 ? 0 : (this._bits >>> take);
+      var v = (this._bits & ((1 << take) - 1)) >>> 0;
+      this._bits >>>= take;
       this._n -= take;
       return v;
     },

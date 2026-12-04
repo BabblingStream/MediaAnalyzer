@@ -24,6 +24,8 @@
   var MA = (root.MA = root.MA || {});
   var makeNode = MA.makeNode, nodeField = MA.nodeField;
   var synSection = MA.synSection, hex = MA.hex, safeCount = MA.safeCount;
+  var SR = MA.SyntaxReader;           // Theora packs its bitstream MSB-first
+  var SRLSB = MA.SyntaxReaderLSB;     // Vorbis packs its bitstream LSB-first
 
   /* ------------------------------------------------------------- limits */
 
@@ -70,6 +72,25 @@
   }
 
   function msg(e) { return String((e && e.message) || e); }
+
+  /**
+   * Ogg page CRC (RFC 3533 §6): CRC-32 with polynomial 0x04C11DB7, initial
+   * value 0 and no final XOR. The four checksum bytes are treated as zero
+   * while the page is fed through.
+   */
+  function oggPageCrc(data, start, end) {
+    var crc = 0;
+    for (var i = start; i < end; i++) {
+      var byte = (i >= start + 22 && i < start + 26) ? 0 : data[i];
+      crc ^= (byte << 24);
+      for (var b = 0; b < 8; b++) {
+        crc = (crc & 0x80000000)
+          ? (((crc << 1) ^ 0x04c11db7) >>> 0)
+          : ((crc << 1) >>> 0);
+      }
+    }
+    return crc >>> 0;
+  }
 
   /** Copy the packet's fragments into one buffer (header packets only). */
   function concat(data, pieces) {
@@ -122,10 +143,12 @@
     rows.push(row('bitrate_nominal', 'i(32) le', 32, bitNom, bitNom > 0 ? MA.formatBitrate(bitNom) : 'unset', base + 20));
     rows.push(row('bitrate_minimum', 'i(32) le', 32, bitMin, bitMin > 0 ? MA.formatBitrate(bitMin) : 'unset', base + 24));
     var bs = buf[28];
-    rows.push(row('blocksize_0', 'u(4)', 4, (bs >> 4) & 0x0f,
-      'short window 2^' + ((bs >> 4) & 0x0f) + ' = ' + (VORBIS_BLOCKS[(bs >> 4) & 0x0f] || '?') + ' samples', base + 28));
-    rows.push(row('blocksize_1', 'u(4)', 4, bs & 0x0f,
-      'long window 2^' + (bs & 0x0f) + ' = ' + (VORBIS_BLOCKS[bs & 0x0f] || '?') + ' samples', base + 28));
+    /* Vorbis bit packing is LSB-first: blocksize_0 is the low nibble. */
+    var bs0 = bs & 0x0f, bs1 = (bs >> 4) & 0x0f;
+    rows.push(row('blocksize_0', 'u(4)', 4, bs0,
+      'short window 2^' + bs0 + ' = ' + (VORBIS_BLOCKS[bs0] || '?') + ' samples', base + 28));
+    rows.push(row('blocksize_1', 'u(4)', 4, bs1,
+      'long window 2^' + bs1 + ' = ' + (VORBIS_BLOCKS[bs1] || '?') + ' samples', base + 28));
     rows.push(row('framing_flag', 'u(1)', 1, buf[29] & 1, (buf[29] & 1) ? 'must be 1' : 'invalid', base + 29));
     return {
       codec: 'vorbis', codecName: 'Vorbis', kind: 'audio', headerCount: 3,
@@ -133,14 +156,14 @@
         'Vorbis I §4.2.2 — ' + buf.length + ' bytes', rows),
       info: {
         sampleRate: rate, channels: channels,
-        blocksize0: VORBIS_BLOCKS[(bs >> 4) & 0x0f], blocksize1: VORBIS_BLOCKS[bs & 0x0f],
+        blocksize0: VORBIS_BLOCKS[bs0], blocksize1: VORBIS_BLOCKS[bs1],
         bitrateNominal: bitNom > 0 ? bitNom : null,
         bitrateMax: bitMax > 0 ? bitMax : null,
         bitrateMin: bitMin > 0 ? bitMin : null
       },
       fields: [['Codec', 'Vorbis (Xiph)'], ['Sample rate', MA.formatHz(rate)],
                ['Channels', MA.formatChannels(channels)],
-               ['Blocksizes', VORBIS_BLOCKS[(bs >> 4) & 0x0f] + ' / ' + VORBIS_BLOCKS[bs & 0x0f] + ' samples'],
+               ['Blocksizes', VORBIS_BLOCKS[bs0] + ' / ' + VORBIS_BLOCKS[bs1] + ' samples'],
                ['Nominal bitrate', bitNom > 0 ? MA.formatBitrate(bitNom) : '(unset)']]
     };
   }
@@ -181,16 +204,308 @@
   }
 
   /** 0x05 "vorbis" — setup header (codebooks, floors, residues, mappings, modes). */
-  function vorbisSetup(buf, base) {
+  function vorbisSetup(buf, base, channels) {
     if (buf.length < 7) return null;
     if (buf[0] !== 0x05 || !hasTag(buf, 1, [0x76, 0x6f, 0x72, 0x62, 0x69, 0x73])) return null;
-    return {
-      table: synSection('Vorbis setup header',
-        'Vorbis I §4.2.4 — ' + buf.length + ' bytes', [
-          row('codebooks / floors / residues / mappings / modes', '', buf.length * 8,
-            buf.length + ' bytes', 'codebook and mode tables — not decoded', base)
-        ])
-    };
+
+    var r = new SRLSB(buf, { offset: 7, length: buf.length - 7, base: base + 7 });
+    var head = [
+      row('packet_type', 'u(8)', 8, buf[0], '0x05 = setup header', base),
+      row('vorbis_magic', 'bytes(6)', 48, 'vorbis', '', base + 1)
+    ];
+    var info = { codebooks: 0, floors: 0, residues: 0, mappings: 0, modes: 0,
+                 modeBlockflags: [], framingOk: false };
+    var stop = false;
+    channels = channels || 0;
+
+    function ilog(x) {
+      var n = 0;
+      while (x > 0) { n++; x = Math.floor(x / 2); }
+      return n;
+    }
+    function readPlus(name, bits) {
+      var v = r.f(name, bits);
+      r.rows[r.rows.length - 1].note = 'count = ' + (v + 1);
+      return v + 1;
+    }
+    function open(text) {
+      r.group(text);
+      r.depth++;
+    }
+    function close() {
+      r.depth--;
+      r.rows.push({ name: '}', syntax: '', bits: '', value: '', note: '',
+        offset: base + 7 + Math.floor(r.bitPos() / 8), depth: r.depth,
+        group: true, closing: true });
+    }
+    function summary(name, value, bits, note) {
+      var start = Math.max(0, r.bitPos() - bits);
+      r.rows.push({ name: name, syntax: '', bits: bits, value: value, note: note || '',
+        offset: base + 7 + Math.floor(start / 8), depth: r.depth });
+    }
+
+    try {
+      /* ---- codebooks — Vorbis I §3.2.1 ---- */
+      var cbCount = readPlus('codebook_count', 8);
+      info.codebooks = cbCount;
+      for (var cb = 0; cb < cbCount && !stop; cb++) {
+        open('codebook[' + cb + ']');
+        var syncPattern = r.f('codebook_sync_pattern', 24, 'must be 0x564342');
+        if (syncPattern !== 0x564342) {
+          r.note('bad codebook sync 0x' + syncPattern.toString(16).toUpperCase() +
+                 ' — setup decode stopped');
+          stop = true;
+          r.depth--;
+          break;
+        }
+        var dims = r.f('codebook_dimensions', 16);
+        var entries = r.f('codebook_entries', 24);
+        var ordered = r.f('codebook_ordered', 1);
+        if (entries > 65536) {
+          r.rows[r.rows.length - 1].note = 'entries > 65536 — setup decode stopped';
+          stop = true;
+        } else if (!entries) {
+          r.note('zero entries — setup decode stopped');
+          stop = true;
+        } else if (ordered) {
+          var cur = 0, guard = 0, startBits = r.bitPos();
+          var len = r.f('initial_length_minus1', 5) + 1;
+          while (cur < entries && guard++ < 32 && !r.overrun) {
+            var nbits = ilog(entries - cur);
+            var num = nbits ? r.u(nbits) : 0;
+            if (!num) break;
+            cur += num;
+            len++;
+          }
+          summary('codeword_lengths[' + entries + ']', cur + '/' + entries + ' entries',
+            r.bitPos() - startBits, 'ordered: run counts of increasing codeword length');
+          if (cur !== entries) stop = true;
+        } else {
+          var sparse = r.f('codebook_sparse', 1);
+          var startBits2 = r.bitPos();
+          if (!sparse) {
+            for (var e = 0; e < entries; e++) r.u(5);
+          } else {
+            for (var e2 = 0; e2 < entries; e2++) { if (r.u(1)) r.u(5); }
+          }
+          summary('codeword_lengths[' + entries + ']', entries + ' entries',
+            r.bitPos() - startBits2, sparse ? 'sparse: used-flag + 5-bit length'
+                                            : '5-bit length (+1) per entry');
+        }
+
+        var lookup = r.f('codebook_lookup_type', 4);
+        if (lookup === 1 || lookup === 2) {
+          var minRaw = r.f('codebook_minimum_value', 32, 'float32 packed');
+          r.rows[r.rows.length - 1].note = 'float32 = ' + vorbisFloat32(minRaw);
+          var deltaRaw = r.f('codebook_delta_value', 32, 'float32 packed');
+          r.rows[r.rows.length - 1].note = 'float32 = ' + vorbisFloat32(deltaRaw);
+          var valueBits = r.f('codebook_value_bits_minus1', 4) + 1;
+          r.f('codebook_sequence_p', 1);
+          var values = lookup === 1 ? lookup1Values(entries, dims) : entries * dims;
+          if (values > 0 && values <= (1 << 22)) {
+            open('for ( i = 0; i < ' + values + '; i++ ) multiplicands[i] = f(' + valueBits + ')');
+            r.f('multiplicands[0]', valueBits);
+            if (values > 1) r.skip((values - 1) * valueBits);
+            close();
+            r.note('lookup type ' + lookup + ', ' + values + ' multiplicands');
+          } else {
+            r.note('lookup type ' + lookup + ', ' + values + ' multiplicands — too many to walk');
+            stop = true;
+          }
+        }
+        r.depth--;
+        if (stop) break;
+      }
+
+      /* ---- time domain transforms — reserved, all zero ---- */
+      var timeCount = readPlus('time_count', 6);
+      for (var ti = 0; ti < timeCount; ti++) {
+        var tt = r.f('time_type[' + ti + ']', 16);
+        r.rows[r.rows.length - 1].note = tt === 0 ? 'reserved, must be 0'
+                                                  : 'invalid — must be 0';
+      }
+
+      /* ---- floors — Vorbis I §7.2 ---- */
+      var floorCount = readPlus('floor_count', 6);
+      info.floors = floorCount;
+      for (var fi = 0; fi < floorCount && !stop; fi++) {
+        open('floor[' + fi + ']');
+        var ft = r.f('floor_type', 16);
+        if (ft === 0) {
+          r.f('floor0_order', 8);
+          r.f('floor0_rate', 16);
+          r.f('floor0_bark_map_size', 16);
+          r.f('floor0_amplitude_bits', 6);
+          r.f('floor0_amplitude_offset', 8);
+          var nb0 = r.f('floor0_number_of_books_minus1', 4) + 1;
+          open('for ( i = 0; i < ' + nb0 + '; i++ ) floor0_book_list[i] = f(8)');
+          for (var b0 = 0; b0 < nb0; b0++) r.f('floor0_book_list[' + b0 + ']', 8);
+          close();
+        } else if (ft === 1) {
+          var partitions = r.f('floor1_partitions', 5);
+          var classes = [], maxClass = -1, pi;
+          for (pi = 0; pi < partitions; pi++) {
+            var pc = r.f('floor1_partition_class[' + pi + ']', 4);
+            classes.push(pc);
+            if (pc > maxClass) maxClass = pc;
+          }
+          var dimsByClass = [];
+          for (var ci = 0; ci <= maxClass; ci++) {
+            dimsByClass[ci] = r.f('floor1_class_dimensions[' + ci + ']', 3) + 1;
+            var sub = r.f('floor1_class_subclasses[' + ci + ']', 2);
+            if (sub > 0) r.f('floor1_class_masterbook[' + ci + ']', 8);
+            if (sub > 0) {
+              open('for ( j = 0; j < ' + (1 << sub) + '; j++ ) subclass_books[' + ci + '][j] 8');
+              for (var sj = 0; sj < (1 << sub); sj++) {
+                r.f('floor1_subclass_book[' + ci + '][' + sj + ']', 8);
+              }
+              close();
+            }
+          }
+          r.f('floor1_multiplier_minus1', 2);
+          var rangebits = r.f('floor1_rangebits', 4);
+          var xCount = 2;
+          for (pi = 0; pi < partitions; pi++) {
+            var cdims = dimsByClass[classes[pi]] || 0;
+            for (var xj = 0; xj < cdims; xj++) {
+              r.f('floor1_X_list[' + (xCount++) + ']', rangebits);
+            }
+          }
+          r.note('floor1: ' + partitions + ' partitions, X list ' + xCount + ' values');
+        } else {
+          r.note('unknown floor type ' + ft + ' — the rest of the setup cannot be located');
+          stop = true;
+        }
+        r.depth--;
+        if (stop) break;
+      }
+
+      /* ---- residues — Vorbis I §8.6.1 ---- */
+      var residueCount = readPlus('residue_count', 6);
+      info.residues = residueCount;
+      for (var ri = 0; ri < residueCount && !stop; ri++) {
+        open('residue[' + ri + ']');
+        var rt = r.f('residue_type', 16);
+        r.f('residue_begin', 24);
+        r.f('residue_end', 24);
+        r.f('residue_partition_size_minus1', 24);
+        var classifications = r.f('residue_classifications_minus1', 6) + 1;
+        var classbook = r.f('residue_classbook', 8);
+        if (classbook !== 0) {
+          var cascades = [];
+          for (var rc = 0; rc < classifications; rc++) {
+            var low = r.f('residue_cascade_low[' + rc + ']', 3);
+            var flag = r.f('residue_cascade_bitflag[' + rc + ']', 1);
+            var high = flag ? r.f('residue_cascade_high[' + rc + ']', 5) : 0;
+            cascades.push(high * 8 + low);
+          }
+          open('for ( i ) for ( j = 0; j < 8; j++ ) if ( cascade[i] & 1<<j ) residue_books[i][j] 8');
+          for (var rc2 = 0; rc2 < classifications; rc2++) {
+            for (var stage = 0; stage < 8; stage++) {
+              if (cascades[rc2] & (1 << stage)) {
+                r.f('residue_book[' + rc2 + '][' + stage + ']', 8);
+              }
+            }
+          }
+          close();
+          r.note('residue type ' + rt + ', ' + classifications + ' classes');
+        } else {
+          r.note('residue type ' + rt + ' — classbook 0, no cascade');
+        }
+        r.depth--;
+      }
+
+      /* ---- mappings — Vorbis I §7.1.1 ---- */
+      var mappingCount = readPlus('mapping_count', 6);
+      info.mappings = mappingCount;
+      for (var mi = 0; mi < mappingCount && !stop; mi++) {
+        open('mapping[' + mi + ']');
+        var mt = r.f('mapping_type', 16);
+        if (mt !== 0) {
+          r.note('unknown mapping type ' + mt + ' — the setup cannot be decoded');
+          stop = true;
+          r.depth--;
+          break;
+        }
+        var submapFlag = r.f('submap_flag', 1);
+        var submaps = submapFlag ? r.f('submap_count_minus1', 4) + 1 : 1;
+        var couplingFlag = r.f('coupling_flag', 1);
+        if (couplingFlag) {
+          var coupling = r.f('coupling_steps_minus1', 8) + 1;
+          var cbits = ilog(Math.max(0, channels - 1));
+          open('for ( i = 0; i < ' + coupling + '; i++ ) { magnitude ' +
+               cbits + ' bits, angle ' + cbits + ' bits }');
+          for (var cp = 0; cp < coupling; cp++) {
+            r.f('coupling_magnitude[' + cp + ']', cbits);
+            r.f('coupling_angle[' + cp + ']', cbits);
+          }
+          close();
+        }
+        r.f('reserved', 2, 'must be 0');
+        if (submaps > 1) {
+          open('for ( i = 0; i < ' + channels + '; i++ ) channel_mux[i] = f(4)');
+          for (var cm = 0; cm < channels; cm++) r.f('channel_mux[' + cm + ']', 4);
+          close();
+        }
+        for (var sm = 0; sm < submaps; sm++) {
+          r.f('submap[' + sm + '].time_configuration', 8);
+          r.f('submap[' + sm + '].floor_number', 8);
+          r.f('submap[' + sm + '].residue_number', 8);
+        }
+        r.depth--;
+      }
+
+      /* ---- modes — Vorbis I §4.2.4 ---- */
+      var modeCount = readPlus('mode_count', 6);
+      info.modes = modeCount;
+      for (var mo = 0; mo < modeCount; mo++) {
+        open('mode[' + mo + ']');
+        var blockflag = r.f('mode_blockflag', 1);
+        r.f('mode_windowtype', 16, 'must be 0');
+        r.f('mode_transformtype', 16, 'must be 0');
+        r.f('mode_mapping', 8);
+        r.depth--;
+        info.modeBlockflags.push(blockflag);
+      }
+
+      var framing = r.f('framing_flag', 1);
+      r.rows[r.rows.length - 1].note = framing === 1
+        ? 'must be 1 — the setup header decoded cleanly'
+        : 'expected 1 — bit alignment is off or the header is corrupt';
+      info.framingOk = framing === 1;
+
+      return {
+        table: synSection('Vorbis setup header',
+          info.codebooks + ' codebooks, ' + info.floors + ' floors, ' + info.residues +
+          ' residues, ' + info.mappings + ' mappings, ' + info.modes + ' modes' +
+          (info.framingOk ? '' : ' — framing flag mismatch'),
+          head.concat(r.rows)),
+        info: info
+      };
+    } catch (e) {
+      var partial = head.concat(r.rows);
+      partial.push({ name: 'error', syntax: '', bits: '', value: String(e && e.message || e),
+        note: 'setup header decode stopped', offset: base + 7, depth: 0 });
+      return { table: synSection('Vorbis setup header', 'partial — parse error', partial),
+               info: info };
+    }
+  }
+
+  /** Vorbis I §9.2.1 float32_unpack(): 21-bit mantissa, 10-bit exponent, sign. */
+  function vorbisFloat32(x) {
+    var mantissa = x & 0x1fffff;
+    if (x & 0x80000000) mantissa = -mantissa;
+    var exponent = (x & 0x7fe00000) >>> 21;
+    return mantissa * Math.pow(2, exponent - 788);
+  }
+
+  /** Vorbis I §3.2.1 lookup1_values(): largest v with v^dims <= entries. */
+  function lookup1Values(entries, dims) {
+    if (dims <= 0) return 0;
+    var v = Math.floor(Math.pow(entries, 1 / dims));
+    while (Math.pow(v + 1, dims) <= entries) v++;
+    while (v > 0 && Math.pow(v, dims) > entries) v--;
+    return v;
   }
 
   var VORBIS_LAYOUT = { 1: 'mono', 2: 'stereo', 3: '2.1', 4: 'quad', 5: '5.0',
@@ -280,9 +595,12 @@
     if (buf.length < 13 || buf[0] !== 0x7f || !hasTag(buf, 1, [0x46, 0x4C, 0x41, 0x43])) return null;
     var rows = [row('packet_type', 'u(8)', 8, buf[0], '0x7F = Ogg FLAC mapping header', base),
                 row('flac_magic', 'bytes(4)', 32, 'FLAC', '', base + 1)];
-    rows.push(row('mapping_version_major', 'u(8)', 8, buf[5], '', base + 5));
-    rows.push(row('mapping_version_minor', 'u(8)', 8, buf[6], '', base + 6));
-    var nHeaders = u16le(buf, 7);
+    var maj = buf[5], min = buf[6];
+    rows.push(row('mapping_version_major', 'u(8)', 8, maj,
+      maj === 1 ? '' : 'the mapping requires major version 1', base + 5));
+    rows.push(row('mapping_version_minor', 'u(8)', 8, min, '', base + 6));
+    // Ogg FLAC mapping: the header-packet count is 16-bit big-endian.
+    var nHeaders = (buf[7] << 8) | buf[8];
     rows.push(row('n_header_packets', 'u(16) be', 16, nHeaders,
       'metadata packets that follow this one', base + 7));
     rows.push(row('native_flac_magic', 'bytes(4)', 32, str(buf, 9, 13, false),
@@ -302,7 +620,8 @@
       if (last) break;
     }
     return {
-      codec: 'flac', codecName: 'FLAC', kind: 'audio', headerCount: 1 + Math.max(1, blocks),
+      codec: 'flac', codecName: 'FLAC', kind: 'audio',
+      headerCount: 1 + Math.min(nHeaders, 1024),
       table: synSection('FLAC header', 'Ogg FLAC mapping — ' + buf.length + ' bytes', rows),
       info: info,
       fields: [['Codec', 'FLAC (Ogg FLAC mapping)'],
@@ -387,53 +706,291 @@
     };
   }
 
+  var THEORA_COLOR_SPACES = ['Undefined', 'Rec. 470M', 'Rec. 470BG'];
+  var THEORA_PIXEL_FORMATS = ['4:2:0', 'Reserved', '4:2:2', '4:4:4'];
+
+  /** Theora readers: give the MSB SyntaxReader an f(name, bits) shorthand. */
+  function thReader(buf, opt) {
+    var r = new SR(buf, opt);
+    r.f = function (name, bits, note) { return r.u(name, bits, note); };
+    return r;
+  }
+
+  /** assign a derived value (no bits consumed). */
+  function thAssign(r, name, value, note) {
+    return r._rec(name, '=', 0, value, note || '');
+  }
+
+  /** ilog( x ) — the number of bits needed to represent x. */
+  function ilog(x) { return x > 0 ? Math.floor(Math.log(x) / Math.LN2) + 1 : 0; }
+
   /** 0x80 "theora" — identification header (Theora I §6.2). */
   function theoraHeader(buf, base) {
     if (buf.length < 42 || buf[0] !== 0x80 ||
         !hasTag(buf, 1, [0x74, 0x68, 0x65, 0x6f, 0x72, 0x61])) return null;
-    var rows = [];
-    rows.push(row('packet_type', 'u(8)', 8, buf[0], '0x80 = Theora header packet', base));
-    rows.push(row('theora_magic', 'bytes(6)', 48, 'theora', '', base + 1));
-    rows.push(row('VMAJ', 'u(8)', 8, buf[7], 'bitstream version major', base + 7));
-    rows.push(row('VMIN', 'u(8)', 8, buf[8], 'bitstream version minor', base + 8));
-    rows.push(row('VREV', 'u(8)', 8, buf[9], 'bitstream version revision', base + 9));
-    var fmbw = (buf[10] << 8) | buf[11];
-    var fmbh = (buf[12] << 8) | buf[13];
-    rows.push(row('FMBW', 'u(16) be', 16, fmbw, 'frame width in 16 pixel units = ' + (fmbw * 16) + ' px', base + 10));
-    rows.push(row('FMBH', 'u(16) be', 16, fmbh, 'frame height in 16 pixel units = ' + (fmbh * 16) + ' px', base + 12));
-    var picw = (buf[14] << 16) | (buf[15] << 8) | buf[16];
-    var pich = (buf[17] << 16) | (buf[18] << 8) | buf[19];
-    rows.push(row('PICW', 'u(24) be', 24, picw, 'picture width = ' + picw + ' px', base + 14));
-    rows.push(row('PICH', 'u(24) be', 24, pich, 'picture height = ' + pich + ' px', base + 17));
-    rows.push(row('PICX', 'u(8)', 8, buf[20], 'picture x offset', base + 20));
-    rows.push(row('PICY', 'u(8)', 8, buf[21], 'picture y offset', base + 21));
-    var frn = u32le(buf, 22), frd = u32le(buf, 26);
-    rows.push(row('FRN', 'u(32) be', 32, frn, 'frame rate numerator', base + 22));
-    rows.push(row('FRD', 'u(32) be', 32, frd, 'frame rate denominator', base + 26));
+    var r = thReader(buf, { offset: 0, length: buf.length, base: base || 0, epb: false });
+    r.depth++;
+    r.group('identification_header( )');
+
+    r.f('HEADERTYPE', 8);
+    r.note('0x80 = identification header');
+    var magic = '';
+    for (var m = 0; m < 6; m++) {
+      var c = r.f('theora_magic[' + m + ']', 8);
+      magic += String.fromCharCode(c);
+    }
+    r.note(magic);
+
+    r.f('VMAJ', 8);
+    r.f('VMIN', 8);
+    r.f('VREV', 8);
+    var fmbw = r.f('FMBW', 16);
+    var fmbh = r.f('FMBH', 16);
+    r.note(fmbw + ' x ' + fmbh + ' macro blocks = ' + (fmbw * 16) + ' x ' + (fmbh * 16) + ' px');
+    var picw = r.f('PICW', 24);
+    var pich = r.f('PICH', 24);
+    r.note(picw + ' x ' + pich + ' px');
+    r.f('PICX', 8);
+    r.f('PICY', 8);
+    var frn = r.f('FRN', 32);
+    var frd = r.f('FRD', 32);
     var fps = frd > 0 ? frn / frd : 0;
-    rows.push(row('PARN', 'u(24) be', 24, (buf[30] << 16) | (buf[31] << 8) | buf[32], 'pixel aspect numerator', base + 30));
-    rows.push(row('PARD', 'u(24) be', 24, (buf[33] << 16) | (buf[34] << 8) | buf[35], 'pixel aspect denominator', base + 33));
-    var cs = buf[36];
-    rows.push(row('CS', 'u(8)', 8, cs & 0x0f, 'granule position shift = ' + (cs & 0x0f) + ' bits', base + 36));
-    var nombr = (buf[37] << 16) | (buf[38] << 8) | buf[39];
-    rows.push(row('NOMBR', 'u(24) be', 24, nombr, 'nominal bitrate ' + MA.formatBitrate(nombr), base + 37));
-    var q = buf[40] | (buf[41] << 8);
-    rows.push(row('QUAL', 'u(6)', 6, (q >> 10) & 0x3f, 'nominal quality', base + 40));
-    rows.push(row('KFGSHIFT', 'u(5)', 5, (q >> 5) & 0x1f, 'keyframe granule shift', base + 40));
-    rows.push(row('PF', 'u(2)', 2, q & 0x03, 'pixel format', base + 40));
+    r.note('frame rate ' + (frd ? frn + '/' + frd : '?') + (fps ? ' = ' + MA.formatFps(fps) : ''));
+    var parn = r.f('PARN', 24);
+    var pard = r.f('PARD', 24);
+    r.note(parn && pard ? parn + ':' + pard : 'unspecified (1:1 default)');
+    var cs = r.f('CS', 8);
+    r.note(THEORA_COLOR_SPACES[cs] !== undefined ? THEORA_COLOR_SPACES[cs] : 'reserved');
+    var nombr = r.f('NOMBR', 24);
+    r.note(nombr ? MA.formatBitrate(nombr) : 'not specified');
+    r.f('QUAL', 6);
+    var kfgshift = r.f('KFGSHIFT', 5);
+    r.note('keyframe granule shift ' + kfgshift);
+    var pf = r.f('PF', 2);
+    r.note(THEORA_PIXEL_FORMATS[pf]);
+    var reserved = r.f('Res', 3);
+    if (reserved !== 0) r.note('reserved bits must be zero');
+
+    var nsbs = 0;
+    if (pf === 0) {
+      nsbs = Math.floor((fmbw + 1) / 2) * Math.floor((fmbh + 1) / 2) +
+             2 * Math.floor((fmbw + 3) / 4) * Math.floor((fmbh + 3) / 4);
+    } else if (pf === 2) {
+      nsbs = Math.floor((fmbw + 1) / 2) * Math.floor((fmbh + 1) / 2) +
+             2 * Math.floor((fmbw + 3) / 4) * Math.floor((fmbh + 1) / 2);
+    } else if (pf === 3) {
+      nsbs = 3 * Math.floor((fmbw + 1) / 2) * Math.floor((fmbh + 1) / 2);
+    }
+    var nbs = (pf === 0 ? 6 : pf === 2 ? 8 : pf === 3 ? 12 : 0) * fmbw * fmbh;
+    var nmbs = fmbw * fmbh;
+    thAssign(r, 'NSBS', nsbs, 'Table 6.5');
+    thAssign(r, 'NBS', nbs, 'Table 6.6');
+    thAssign(r, 'NMBS', nmbs, 'FMBW * FMBH');
+
+    r.endBlock();
     return {
       codec: 'theora', codecName: 'Theora', kind: 'video', headerCount: 3,
       table: synSection('Theora identification header',
-        'Theora I §6.2 — ' + buf.length + ' bytes', rows),
+        'Theora I §6.2 — ' + buf.length + ' bytes', r.rows),
       info: { width: picw, height: pich, fps: fps, frameWidth: fmbw * 16,
-              frameHeight: fmbh * 16, granuleShift: cs & 0x0f, nominalBitrate: nombr },
+              frameHeight: fmbh * 16, granuleShift: kfgshift, nominalBitrate: nombr,
+              pixelFormat: THEORA_PIXEL_FORMATS[pf], colorSpace: THEORA_COLOR_SPACES[cs],
+              nsbs: nsbs, nbs: nbs, nmbs: nmbs },
       fields: [['Codec', 'Theora'], ['Picture size', picw + ' x ' + pich],
                ['Frame size (macro blocks)', fmbw + ' x ' + fmbh + ' (16 px units)'],
                ['Frame rate', fps ? MA.formatFps(fps) + ' (' + frn + '/' + frd + ')' : '(unknown)'],
-               ['Pixel aspect',
-                ((buf[30] << 16) | (buf[31] << 8) | buf[32]) + ':' +
-                ((buf[33] << 16) | (buf[34] << 8) | buf[35])]]
+               ['Pixel format', THEORA_PIXEL_FORMATS[pf]],
+               ['Pixel aspect', parn && pard ? parn + ':' + pard : '(unspecified)']]
     };
+  }
+
+  /** Data-packet frame header (Theora I §7.1). MSB-first. */
+  function theoraFrameHeader(data, off, len, base) {
+    var r = thReader(data, { offset: off, length: len, base: base == null ? off : base, epb: false });
+    var info = {};
+    try {
+      r.depth++;
+      r.group('frame_header( )');
+      var pkt = r.f('packet_type', 1);
+      r.note(pkt === 0 ? '0 = data packet' : 'not a data packet');
+      if (pkt !== 0) {
+        r.endBlock();
+        return { table: synSection('Theora frame header', 'not a data packet', r.rows), info: info };
+      }
+      var ftype = r.f('FTYPE', 1);
+      info.keyframe = ftype === 0;
+      r.note(ftype === 0 ? 'intra frame' : 'inter frame');
+      var qis = [r.f('QIS[0]', 6)];
+      var more = r.f('MOREQIS', 1);
+      if (more) {
+        r.cond('MOREQIS == 1');
+        qis.push(r.f('QIS[1]', 6));
+        var more2 = r.f('MOREQIS', 1);
+        if (more2) {
+          r.cond('MOREQIS == 1');
+          qis.push(r.f('QIS[2]', 6));
+          r.endBlock();
+        }
+        r.endBlock();
+      }
+      thAssign(r, 'NQIS', qis.length);
+      info.qi = qis;
+      if (ftype === 0) {
+        r.cond('FTYPE == 0 (intra)');
+        var res = r.f('reserved', 3);
+        if (res !== 0) r.note('reserved bits must be zero');
+        r.endBlock();
+      }
+      r.endBlock();
+      info.nqis = qis.length;
+      return {
+        table: synSection('Theora frame header',
+          (info.keyframe ? 'intra' : 'inter') + ' frame, ' + qis.length + ' qi value(s)', r.rows),
+        info: info
+      };
+    } catch (e) {
+      if (r.depth > 0) r.endBlock();
+      return {
+        table: synSection('Theora frame header', 'parse stopped early', r.rows.concat([
+          row('error', '', 0, msg(e), '', off)])),
+        info: info
+      };
+    }
+  }
+
+  /** Comment header (Theora I §6.3) — MSB-first 32-bit lengths and UTF-8 strings. */
+  function theoraComment(buf, base) {
+    if (buf.length < 7 || buf[0] !== 0x81 ||
+        !hasTag(buf, 1, [0x74, 0x68, 0x65, 0x6f, 0x72, 0x61])) return null;
+    var r = thReader(buf, { offset: 0, length: buf.length, base: base || 0, epb: false });
+    r.depth++;
+    r.group('comment_header( )');
+    r.f('HEADERTYPE', 8);
+    r.note('0x81 = comment header');
+    for (var m = 0; m < 6; m++) r.f('theora_magic[' + m + ']', 8);
+    var vendorLen = r.f('vendor_length', 32);
+    var vendor = '';
+    var p = 7;
+    if (vendorLen > 0 && p + vendorLen <= buf.length) {
+      vendor = str(buf, p, vendorLen, false);
+      r.skip(vendorLen * 8);
+      r._rec('vendor_string', 'bytes(' + vendorLen + ')', vendorLen * 8, vendor, '');
+      p += vendorLen;
+    }
+    var count = 0;
+    if (p + 4 <= buf.length) {
+      count = ((buf[p] << 24) | (buf[p + 1] << 16) | (buf[p + 2] << 8) | buf[p + 3]) >>> 0;
+      r.f('user_comment_list_length', 32);
+      p += 4;
+    }
+    var comments = [];
+    for (var i = 0; i < count && p + 4 <= buf.length; i++) {
+      var clen = ((buf[p] << 24) | (buf[p + 1] << 16) | (buf[p + 2] << 8) | buf[p + 3]) >>> 0;
+      p += 4;
+      if (clen > buf.length - p) break;
+      var text = str(buf, p, clen, false);
+      r.f('comment[' + i + ']_length', 32);
+      r.skip(clen * 8);
+      r._rec('comment[' + i + ']', 'bytes(' + clen + ')', clen * 8, text, '');
+      comments.push(text);
+      p += clen;
+    }
+    r.endBlock();
+    return {
+      table: synSection('Theora comment header',
+        'Theora I §6.3 — ' + count + ' comment(s)', r.rows),
+      vendor: vendor, comments: comments
+    };
+  }
+
+  /** Setup header (Theora I §6.4) — loop filter table and quantiser parameters. */
+  function theoraSetupHeader(buf, base) {
+    if (buf.length < 7 || buf[0] !== 0x82 ||
+        !hasTag(buf, 1, [0x74, 0x68, 0x65, 0x6f, 0x72, 0x61])) return null;
+    var r = thReader(buf, { offset: 0, length: buf.length, base: base || 0, epb: false });
+    try {
+      r.depth++;
+      r.group('setup_header( )');
+      r.f('HEADERTYPE', 8);
+      r.note('0x82 = setup header');
+      for (var m = 0; m < 6; m++) r.f('theora_magic[' + m + ']', 8);
+
+      r.group('loop_filter_limit_table( )');
+      r.depth++;
+      var nbits = r.f('NBITS', 3);
+      r.group('for( qi = 0; qi < 64; qi++ ) {');
+      r.depth++;
+      for (var qi = 0; qi < 64; qi++) r.f('LFLIMS[' + qi + ']', nbits);
+      r.endBlock();
+      r.endBlock();
+
+      r.group('quantization_parameters( )');
+      r.depth++;
+      var acBits = r.f('NBITS (AC)', 4) + 1;
+      for (var a = 0; a < 64; a++) r.f('ACSCALE[' + a + ']', acBits);
+      var dcBits = r.f('NBITS (DC)', 4) + 1;
+      for (var d = 0; d < 64; d++) r.f('DCSCALE[' + d + ']', dcBits);
+      var nbms = r.f('NBMS_minus_1', 9) + 1;
+      r.note('NBMS = ' + nbms);
+      r.group('for( bmi = 0; bmi < NBMS; bmi++ ) {');
+      r.depth++;
+      for (var bmi = 0; bmi < nbms && bmi < 384; bmi++) {
+        r.skip(64 * 8);
+        r._rec('BMS[' + bmi + ']', 'bytes(64)', 512, '64 x u(8)', 'base matrix');
+      }
+      r.endBlock();
+
+      var ilogN = ilog(nbms - 1);
+      for (var qti = 0; qti < 2; qti++) {
+        for (var pli = 0; pli < 3; pli++) {
+          var newQr;
+          if (qti > 0 || pli > 0) {
+            newQr = r.f('NEWQR[' + qti + '][' + pli + ']', 1);
+          } else {
+            newQr = 1;
+            thAssign(r, 'NEWQR[' + qti + '][' + pli + ']', 1);
+          }
+          if (newQr) {
+            r.cond('NEWQR == 1');
+            var qpos = 0, qri = 0;
+            r.f('QRBMIS[' + qti + '][' + pli + '][0]', ilogN);
+            while (qpos < 63 && qri < 63) {
+              var sz = r.f('QRSIZES[' + qti + '][' + pli + '][' + qri + ']', ilog(62 - qpos));
+              qpos += sz + 1;
+              qri++;
+              if (qpos > 63) {
+                r.note('quant ranges exceed qi 63');
+                break;
+              }
+              if (qpos < 63) {
+                r.f('QRBMIS[' + qti + '][' + pli + '][' + qri + ']', ilogN);
+              }
+            }
+            thAssign(r, 'NQRS[' + qti + '][' + pli + ']', qri);
+            r.endBlock();
+          } else {
+            r.cond('NEWQR == 0');
+            if (qti > 0) r.f('RPQR[' + qti + '][' + pli + ']', 1);
+            r.endBlock();
+          }
+        }
+      }
+      r.endBlock();
+      r.note('DCT token Huffman tables follow — bit-packed codebooks are not expanded');
+      r.endBlock();
+      return {
+        table: synSection('Theora setup header',
+          'Theora I §6.4 — ' + buf.length + ' bytes', r.rows),
+        info: { nbms: nbms }
+      };
+    } catch (e) {
+      if (r.depth > 0) r.endBlock();
+      return {
+        table: synSection('Theora setup header', 'parse stopped early', r.rows.concat([
+          row('error', '', 0, msg(e), '', base || 0)])),
+        info: {}
+      };
+    }
   }
 
   /** "Speex   " — Speex header (RFC 5574 §2.1). */
@@ -517,10 +1074,15 @@
   function parseHeaderPacket(state, buf, base) {
     try {
       if (state.codec === 'vorbis') {
-        return vorbisComment(buf, base) || vorbisSetup(buf, base);
+        return vorbisComment(buf, base) ||
+               vorbisSetup(buf, base, state.channels || (state.info && state.info.channels) || 0);
       }
       if (state.codec === 'opus') return opusTags(buf, base);
       if (state.codec === 'flac') return flacComment(buf, base);
+      if (state.codec === 'theora') {
+        return state.headersSeen === 1 ? theoraComment(buf, base)
+                                       : theoraSetupHeader(buf, base);
+      }
     } catch (e) {
       return {
         table: synSection('Header packet', 'could not be parsed: ' + msg(e),
@@ -561,6 +1123,7 @@
     var streams = {};                 // serial -> stream state
     var order = [];                   // streams in BOS order
     var p = 0, pages = 0, pageNodes = 0, resynced = false, truncated = false;
+    var crcErrors = 0, reservedFlagNote = false;
     var pagesNode = makeNode('group', 'pages', 'Ogg pages', 0, 0);
 
     while (p + PAGE_HEADER <= size && pages < MAX_PAGES) {
@@ -609,6 +1172,16 @@
       var isBOS = (headerType & 0x02) !== 0;
       var isEOS = (headerType & 0x04) !== 0;
       var isCont = (headerType & 0x01) !== 0;
+      if ((headerType & 0xf8) && !reservedFlagNote) {
+        reservedFlagNote = true;
+        note('Page ' + seq + ' sets reserved header-type bits (0x' +
+          data[p + 5].toString(16) + '); they must be zero.');
+      }
+
+      // RFC 3533 §6 — the page checksum covers the whole page with the
+      // checksum field taken as zero.
+      var crcOk = (oggPageCrc(data, p, pageEnd) === crc);
+      if (!crcOk) crcErrors++;
 
       /* ---- structure node for the page ---- */
       if (pageNodes < MAX_PAGE_NODES) {
@@ -622,7 +1195,8 @@
         nodeField(pn, 'Granule position', granule < 0 ? '(none)' : granule, p + 6, 8);
         nodeField(pn, 'Serial number', serial, p + 14, 4);
         nodeField(pn, 'Page sequence', seq, p + 18, 4);
-        nodeField(pn, 'CRC checksum', hex(crc, 8), p + 22, 4);
+        nodeField(pn, 'CRC checksum', hex(crc, 8) + (crcOk ? ' (valid)' : ' (MISMATCH)'),
+          p + 22, 4);
         nodeField(pn, 'Page segments', nSeg, p + 26, 1);
         if (nSeg) nodeField(pn, 'Segment table', segmentTableText(data, p + PAGE_HEADER, nSeg),
           p + PAGE_HEADER, nSeg);
@@ -641,7 +1215,25 @@
         state = streams[serial] = newStream(serial);
         state.order = order.length;
         order.push(state);
+        if (!isBOS) {
+          note('Serial ' + serial + ' first appears on page ' + seq +
+            ' without the BOS flag — the logical stream does not start with a ' +
+            'beginning-of-stream page.');
+        } else if (seq !== 0) {
+          note('BOS page of serial ' + serial + ' has sequence number ' + seq +
+            ' (normally 0).');
+        }
+      } else if (isBOS) {
+        note('Serial ' + serial + ' has more than one BOS page (page ' + seq + ').');
       }
+
+      // Page sequence numbers increase by one per logical stream; a gap means
+      // pages were lost (or the file was cut).
+      if (state.lastSeq != null && seq !== ((state.lastSeq + 1) >>> 0)) {
+        note('Page sequence gap on serial ' + serial + ': ' +
+          state.lastSeq + ' → ' + seq + '.');
+      }
+      state.lastSeq = seq;
 
       var pieces;
       if (isCont) {
@@ -692,6 +1284,7 @@
     }
 
     if (pages >= MAX_PAGES) note('The page loop stopped after ' + MAX_PAGES + ' pages.');
+    if (crcErrors) note(crcErrors + ' page(s) fail the Ogg CRC-32 check.');
 
     var dangling = 0;
     for (var si = 0; si < order.length; si++) {
@@ -771,7 +1364,7 @@
       codec: null, codecName: '', kind: 'other', headerCount: 1,
       sampleRate: 0, channels: 0, preSkip: 0, info: null, idFields: null,
       vendor: '', comments: [],
-      pages: 0, packets: 0, headersSeen: 0, headerDone: false,
+      pages: 0, packets: 0, headersSeen: 0, headerDone: false, lastSeq: null,
       dataPackets: 0, bytes: 0, frameCount: 0, carry: [], eos: false,
       lastGranule: null, lastEnd: null, headerFiles: [], headerFrames: 0,
       firstMagic: '', firstSize: 0, frames: [], lastKey: true
@@ -874,21 +1467,30 @@
     if (dur != null && isFinite(dur) && dur > 0) frame.durationSec = dur;
 
     if (state.kind === 'video' && total > 0) {
-      // Theora data packet: bit 7 set = data, bit 6 = 0 for a keyframe.
       var b0 = data[first];
-      if (b0 & 0x80) {
-        frame.keyframe = (b0 & 0x40) === 0;
+      if (state.codec === 'theora') {
+        // Data packets have bit 7 clear; FTYPE is the next bit (0 = intra).
+        frame.keyframe = (b0 & 0x80) === 0 && (b0 & 0x40) === 0;
+        frame.type = frame.keyframe ? 'I' : 'P';
+        var th = theoraFrameHeader(data, first, total, first);
+        if (th) {
+          frame.tables = [th.table];
+          frame.keyframe = th.info.keyframe;
+          frame.type = frame.keyframe ? 'I' : 'P';
+        }
+      } else {
+        frame.keyframe = (b0 & 0x80) === 0;
         frame.type = frame.keyframe ? 'I' : 'P';
       }
       state.lastKey = frame.keyframe;
     }
 
-    if (pieces.length === 1) {
+    if (pieces.length === 1 && !frame.tables) {
       frame.syn = {
         codec: state.codec, kind: 'sample', offset: first, size: total,
         lengthSize: 0, annexB: false, ctxKey: null
       };
-    } else {
+    } else if (!frame.tables) {
       // Several page fragments: there is no single contiguous file range, so
       // hand out the fragment list instead of a range that would be wrong.
       var rows = [];
