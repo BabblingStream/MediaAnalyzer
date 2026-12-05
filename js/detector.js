@@ -154,6 +154,11 @@
       exts: ['ac3', 'ec3', 'eac3'],
       test: function (b) { return b.length >= 2 && b[0] === 0x0b && b[1] === 0x77 ? 1 : 0; }
     },
+    {
+      id: 'dts', name: 'DTS / DTS-HD', kinds: ['audio'],
+      exts: ['dts', 'dtshd', 'dtsma'],
+      test: function (b) { return dtsScore(b); }
+    },
     // A format may only appear here if a parser is registered for its id —
     // naming a format the tool cannot open just produces a dead end. AMR is
     // deliberately absent for that reason (see testmedia/regression.js, which
@@ -379,6 +384,18 @@
     if (((b[3] >> 1) & 1) !== 1 || (b[3] & 1) !== 0) return 0;
     var extHit = ['263', 'h263', 'h263p'].indexOf(ext) >= 0;
     return extHit ? 0.95 : 0.7;
+  }
+
+  /**
+   * Raw DTS: 16-bit big-endian core (0x7FFE8001), its byte-swapped little-
+   * endian form, the two 14-bit packings, or a DTS-HD extension substream.
+   */
+  function dtsScore(b) {
+    if (b.length < 4) return 0;
+    var w = b[0] * 16777216 + b[1] * 65536 + b[2] * 256 + b[3];
+    if (w === 0x7ffe8001 || w === 0x64582025) return 1;
+    if (w === 0xfe7f0180 || w === 0x1fffe800 || w === 0xff1f00e8) return 0.95;
+    return 0;
   }
 
   /** Raw AV1 OBU stream (temporal delimiter / sequence header OBU). */

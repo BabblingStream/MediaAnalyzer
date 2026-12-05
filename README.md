@@ -4,10 +4,11 @@ A pure front-end media file analyser — every byte is parsed in the browser, no
 No build step, no dependencies, no bundler; open `index.html` and it runs.
 
 Supports video (MP4/MOV/3GP, WebM/Matroska/MKV, FLV, ASF/WMV, TS/M2TS, AVI, Ogg Theora),
-audio (MP3, AAC, FLAC, WAV, Ogg Vorbis/Opus/Speex, AC-3/E-AC-3, ASF WMA), images
+audio (MP3, AAC, FLAC, WAV, Ogg Vorbis/Opus/Speex, AC-3/E-AC-3, DTS/DTS-HD, ASF WMA), images
 (PNG/APNG, JPEG, GIF, WebP, BMP, HEIF/HEIC, AVIF), HLS playlists (M3U8) and raw elementary
 streams (H.264, H.265, H.266, AV1, IVF). The codec syntax decoders cover H.264/H.265/H.266,
-H.263, MPEG-1/2 Video, MPEG-4 Part 2, VP8/VP9, AV1/AV2, AAC, FLAC, MP3 and AC-3/E-AC-3.
+H.263, MPEG-1/2 Video, MPEG-4 Part 2, VP8/VP9, AV1/AV2, AAC, FLAC, MP3, AC-3/E-AC-3
+and DTS/DTS-HD.
 
 ---
 
@@ -47,6 +48,7 @@ Clicking a frame decodes its syntax from the bitstream:
 | **FLAC** | STREAMINFO, metadata blocks, Vorbis comments, frame + subframe headers |
 | **MP3** | Frame header with the full per-version bitrate tables, side information, ID3v2, Xing/LAME |
 | **AC-3 / E-AC-3** | Both sync-frame layouts, told apart by `bsid` |
+| **DTS / DTS-HD** | Core bit-stream header (ETSI TS 102 114 Table 5-1) for 16-bit big- and little-endian streams, plus the DTS-HD extension substream header (Table 7-2); DTS-ES / 96/24 and DTS-HD MA / HRA / Express profiles are identified |
 
 H.264, H.265 and H.266 also share the HDR SEI decoders: SMPTE ST 2086 mastering display
 colour volume, CEA-861 content light level, HDR10+ (ST 2094-40), SL-HDR1/2/3 (ETSI
@@ -76,7 +78,7 @@ mediaAnalyzerB/
 │   ├── detector.js         format sniffing from the first 4 KB plus the extension
 │   ├── framesyntax.js      resolves a frame's lazy recipe into syntax tables
 │   ├── codecs/             h264 h265 h266 h263 mpeg2 mpeg4p2 vp8 vp9 av1 av2
-│   │                       aac flac mp3 ac3, plus the shared hdr-sei decoders
+│   │                       aac flac mp3 ac3 dts, plus the shared hdr-sei decoders
 │   ├── parsers/            mp4 matroska asf flv ts ogg audio images riff m3u8
 │   │                       elementary
 │   ├── ui/                 shell overview structure frames hex
@@ -197,9 +199,14 @@ HLS playlists are expanded online by fetching their segments over HTTP(S).
 - **ASF/WMV and WMA codecs are identified, not decoded.** Only H.263, MPEG-4, AAC and MP3
   payloads in ASF carry per-frame syntax; Windows Media Video/Audio payloads are listed with
   their sample tables but no codec syntax.
+- **DTS is header-level.** DTS core (including the byte-swapped little-endian packing) and the
+  DTS-HD extension substream header are decoded. 14-bit packed core streams are detected but not
+  decoded, and the ExSS asset descriptors are located by their declared sizes without being
+  expanded — the profile comes from the component sync words in the extension payload.
 - **Subtitle tracks** are listed and their samples are enumerable, but no timed-text syntax is
   decoded.
 - **A format is only detected if a parser exists for it.** Naming a format the tool cannot open
-  is a dead end, so AMR is deliberately absent; AC-3/E-AC-3 is supported and detected.
+  is a dead end, so AMR is deliberately absent; AC-3/E-AC-3 and DTS/DTS-HD are supported
+  and detected.
 - **Codec and syntax terminology stays in English in every locale.** Translating
   `slice_qp_delta` would make it harder to match against the standard, not easier.

@@ -244,6 +244,8 @@
     s263: ['h263', 'video'], h263: ['h263', 'video'],
     mp4a: ['aac', 'audio'], Opus: ['opus', 'audio'], fLaC: ['flac', 'audio'],
     'ac-3': [null, 'audio'], 'ec-3': [null, 'audio'], alac: [null, 'audio'],
+    dtsc: ['dts', 'audio'], dtsh: ['dts', 'audio'], dtsl: ['dts', 'audio'],
+    dtse: ['dts', 'audio'],
     twos: [null, 'audio'], sowt: [null, 'audio'], lpcm: [null, 'audio']
   };
 

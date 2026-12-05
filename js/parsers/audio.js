@@ -214,8 +214,16 @@
     });
   }
 
+  function parseDts(ctx) {
+    return wrapStream(ctx, 'dts', {
+      formatId: 'dts',
+      formatName: 'DTS core / DTS-HD elementary stream'
+    });
+  }
+
   MA.registerParser({ id: 'mp3', name: 'MP3', extensions: ['mp3', 'mp2', 'mpga', 'mpa'], parse: parseMp3 });
   MA.registerParser({ id: 'ac3', name: 'AC-3 / E-AC-3', extensions: ['ac3', 'ec3', 'eac3'], parse: parseAc3 });
+  MA.registerParser({ id: 'dts', name: 'DTS / DTS-HD', extensions: ['dts', 'dtshd'], parse: parseDts });
   MA.registerParser({ id: 'adts', name: 'AAC (ADTS)', extensions: ['aac', 'adts'], parse: parseAdts });
   MA.registerParser({ id: 'flac', name: 'FLAC', extensions: ['flac'], parse: parseFlac });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

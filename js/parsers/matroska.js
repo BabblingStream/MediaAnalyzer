@@ -393,6 +393,7 @@
     if (codecId.indexOf('A_MPEG/L3') === 0) return 'mp3';
     if (codecId.indexOf('A_AC3') === 0) return 'ac3';
     if (codecId.indexOf('A_EAC3') === 0) return 'eac3';
+    if (codecId.indexOf('A_DTS') === 0) return 'dts';
     if (codecId.indexOf('A_PCM/INT/LIT') === 0) return 'pcm';
     if (codecId.indexOf('A_ALAC') === 0) return 'alac';
     if (codecId.indexOf('S_TEXT/UTF8') === 0 || codecId.indexOf('S_TEXT/') === 0) return 'text';

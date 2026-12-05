@@ -143,7 +143,9 @@
     0x0161: { codec: 'wma2', name: 'Windows Media Audio 2' },
     0x0162: { codec: 'wmapro', name: 'Windows Media Audio 9 Professional' },
     0x0163: { codec: 'wmalossless', name: 'Windows Media Audio 9 Lossless' },
+    0x0008: { codec: 'dts', name: 'DTS' },
     0x000a: { codec: 'wmavoice', name: 'Windows Media Audio Voice' },
+    0x000b: { codec: 'dts', name: 'DTS' },
     0x1610: { codec: 'aac', name: 'AAC (raw)' },
     0x1600: { codec: 'aac', name: 'AAC (ADTS)' },
     0xfffe: { codec: 'waveext', name: 'WAVEFORMATEXTENSIBLE' }
