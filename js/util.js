@@ -177,6 +177,12 @@
     u64at: function (p) {
       return this.dv.getUint32(p) * 0x100000000 + this.dv.getUint32(p + 4);
     },
+    /* Little-endian variants (IVF and other LE containers). */
+    u16leAt: function (p) { return this.dv.getUint16(p, true); },
+    u32leAt: function (p) { return this.dv.getUint32(p, true); },
+    u64leAt: function (p) {
+      return this.dv.getUint32(p, true) + this.dv.getUint32(p + 4, true) * 0x100000000;
+    },
 
     /* ---- bulk ---- */
     bytes: function (n) {
@@ -1126,23 +1132,24 @@
     if (data.length < 32) return null;
     if (!(data[0] === 0x44 && data[1] === 0x4b && data[2] === 0x49 && data[3] === 0x46)) return null;
     var br = new ByteReader(data);
-    var version = br.u16at(4);
-    var headerSize = br.u16at(6);
+    // IVF multi-byte header fields are little-endian.
+    var version = br.u16leAt(4);
+    var headerSize = br.u16leAt(6);
     var fourcc = br.fourcc(8);
     if (expectedFourcc && fourcc !== expectedFourcc) return null;
 
-    var width = br.u16at(12);
-    var height = br.u16at(14);
-    var timebaseDen = br.u32at(16) || 1;
-    var timebaseNum = br.u32at(20) || 1;
-    var declared = br.u32at(24);
+    var width = br.u16leAt(12);
+    var height = br.u16leAt(14);
+    var timebaseDen = br.u32leAt(16) || 1;
+    var timebaseNum = br.u32leAt(20) || 1;
+    var declared = br.u32leAt(24);
 
     var frames = [];
     var p = headerSize >= 32 ? headerSize : 32;
     var guard = 0;
     while (p + 12 <= data.length && guard++ < 200000) {
-      var size = br.u32at(p);
-      var ts = br.u32at(p + 4) + br.u32at(p + 8) * 0x100000000;
+      var size = br.u32leAt(p);
+      var ts = br.u32leAt(p + 4) + br.u32leAt(p + 8) * 0x100000000;
       p += 12;
       if (size <= 0 || p + size > data.length) break;
       frames.push({

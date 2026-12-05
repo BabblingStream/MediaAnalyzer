@@ -360,7 +360,7 @@
     'V_MPEG4/ISO/ASP': 'MPEG-4 Visual (ASP)', 'V_MPEG4/ISO/SP': 'MPEG-4 Visual (SP)',
     'V_MPEG4/ISO/AP': 'MPEG-4 Visual (AP)', 'V_MPEG1': 'MPEG-1 Video',
     'V_MPEG2': 'MPEG-2 Video', 'V_VP8': 'VP8', 'V_VP9': 'VP9',
-    'V_AV1': 'AV1', 'V_THEORA': 'Theora', 'V_PRORES': 'Apple ProRes',
+    'V_AV1': 'AV1', 'V_AV2': 'AV2', 'V_THEORA': 'Theora', 'V_PRORES': 'Apple ProRes',
     'V_FFV1': 'FFV1', 'V_MS/VFW/FOURCC': 'VFW / FourCC video',
     'A_AAC': 'AAC', 'A_OPUS': 'Opus', 'A_VORBIS': 'Vorbis',
     'A_FLAC': 'FLAC', 'A_MPEG/L3': 'MP3', 'A_MPEG/L2': 'MP2',
@@ -385,6 +385,7 @@
     if (codecId === 'V_VP8' || codecId === 'VP8') return 'vp8';
     if (codecId === 'V_VP9' || codecId === 'VP9') return 'vp9';
     if (codecId.indexOf('V_AV1') === 0) return 'av1';
+    if (codecId.indexOf('V_AV2') === 0) return 'av2';
     if (codecId.indexOf('V_THEORA') === 0) return 'theora';
     if (codecId.indexOf('A_AAC') === 0) return 'aac';
     if (codecId.indexOf('A_OPUS') === 0) return 'opus';
@@ -2153,7 +2154,7 @@
    * two hard constraints a demuxer can check from the element tree alone.
    */
   var WEBM_CORE_CODECS = {
-    'V_VP8': 1, 'V_VP9': 1, 'V_AV1': 1, 'A_VORBIS': 1, 'A_OPUS': 1
+    'V_VP8': 1, 'V_VP9': 1, 'V_AV1': 1, 'V_AV2': 1, 'A_VORBIS': 1, 'A_OPUS': 1
   };
 
   function webmChecks(st) {

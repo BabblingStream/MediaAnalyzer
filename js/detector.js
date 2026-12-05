@@ -120,7 +120,7 @@
       }
     },
     {
-      id: 'ivf', name: 'IVF (VP8/VP9/AV1)', kinds: ['video'],
+      id: 'ivf', name: 'IVF (VP8/VP9/AV1/AV2)', kinds: ['video'],
       exts: ['ivf'],
       test: function (b) {
         if (b.length < 4) return 0;
@@ -187,6 +187,11 @@
       id: 'h266', name: 'H.266 / VVC (Annex B)', kinds: ['video'],
       exts: ['266', 'h266', 'vvc', 'x266'],
       test: function (b, ext) { return annexBScore(b, ext, 'h266'); }
+    },
+    {
+      id: 'av2', name: 'AV2 (OBU stream)', kinds: ['video'],
+      exts: ['av2'],
+      test: function (b, ext) { return obuScore(b, ext, 'av2'); }
     },
     {
       id: 'av1', name: 'AV1 (OBU stream)', kinds: ['video'],
@@ -398,19 +403,95 @@
     return 0;
   }
 
-  /** Raw AV1 OBU stream (temporal delimiter / sequence header OBU). */
-  function obuScore(b, ext, want) {
-    if (b.length < 4) return 0;
-    // Open Bitstream Unit header: forbidden(1) type(4) extension(1) has_size(1) reserved(1)
-    for (var off = 0; off < 2; off++) {
-      if (b[off] & 0x80) continue;
-      var type = (b[off] >> 3) & 0xf;
-      if (type === 1 || type === 2 || type === 6) {          // sequence header / TD
-        var extHit = ['obu', 'av1'].indexOf(ext) >= 0;
-        return extHit ? 0.9 : 0.55;
-      }
+  /* ---------------------------------------------------------------------
+   * OBU stream classification — AV1 vs AV2
+   *
+   * AV1 and AV2 both use Open Bitstream Units, but the on-disk framing
+   * differs, which gives a reliable discriminator:
+   *
+   *   AV1 (§5.2 "Low overhead bitstream format") — the first byte is the
+   *   OBU header itself: forbidden(1) obu_type(4) ext(1) has_size(1)
+   *   reserved(1). There is no length prefix in front of the header.
+   *
+   *   AV2 (Annex B, "general_obu_syntax") — each OBU is length-delimited:
+   *   a leb128 num_bytes_in_obu is followed by the OBU header, whose layout
+   *   is obu_header_extension_flag(1) obu_type(5) obu_tlayer_id(2) (plus an
+   *   optional extension byte). So the stream starts with a leb128 length,
+   *   not with the OBU header.
+   *
+   * A real OBU stream opens with a temporal delimiter (type 2) or a
+   * sequence header (type 1) and then chains several well-formed OBUs.
+   * Random binary (container bytes, VP8/VP9 frame payloads, …) does not
+   * satisfy both conditions, so this probe does not misfire on them.
+   * ------------------------------------------------------------------- */
+
+  function detLeb128(b, pos, end) {
+    var v = 0, n = 0, shift = 0;
+    while (pos + n < end && n < 8) {
+      var x = b[pos + n];
+      n++;
+      v += (x & 0x7f) * Math.pow(2, shift);
+      shift += 7;
+      if ((x & 0x80) === 0) return { value: v, bytes: n, next: pos + n };
     }
-    return 0;
+    return null;
+  }
+
+  function looksAv1Obu(b) {
+    // AV1: the OBU header is the very first byte.
+    for (var off = 0; off < 2; off++) {
+      if (b[off] & 0x80) continue;                       // forbidden_bit set
+      var type = (b[off] >> 3) & 0xf;                    // 4-bit obu_type
+      if (type === 1 || type === 2 || type === 6) return true;
+    }
+    return false;
+  }
+
+  function looksAv2Obu(b) {
+    // AV2: a leb128 length prefix precedes each OBU header. Walk a few OBUs
+    // and require a clean chain that starts from a stream-opening unit.
+    var p = 0, end = b.length, walked = 0, firstType = -1;
+    for (var guard = 0; guard < 8 && p < end; guard++) {
+      var l = detLeb128(b, p, end);
+      if (!l || l.bytes === 0 || l.value <= 0) break;
+      var hdrStart = l.next;
+      if (hdrStart >= end) break;
+      var obuEnd = hdrStart + l.value;
+      if (obuEnd > end) break;                            // declared length must fit
+      if (obuEnd <= hdrStart) break;
+      var h = b[hdrStart];
+      var extFlag = (h >> 7) & 1;
+      var type = (h >> 2) & 0x1f;                         // 5-bit obu_type
+      var headerLen = 1 + extFlag;
+      if (l.value < headerLen) break;                     // cannot hold the header
+      if (type < 1 || type > 25) break;                   // Reserved / unknown
+      if (walked === 0) firstType = type;
+      p = obuEnd;
+      walked++;
+      if (walked >= 4) break;
+    }
+    return walked >= 2 && (firstType === 1 || firstType === 2);
+  }
+
+  /** @returns {'av1'|'av2'|null} */
+  function obuClassify(b) {
+    if (!b || b.length < 4) return null;
+    if (looksAv2Obu(b)) return 'av2';
+    if (looksAv1Obu(b)) return 'av1';
+    return null;
+  }
+
+  /**
+   * Confidence score for an OBU stream. `want` is 'av1' or 'av2'. The base
+   * score is lifted when the file extension agrees with the classified codec;
+   * the central detect() loop applies an additional ±0.1/0.05 extension
+   * adjustment on top of this.
+   */
+  function obuScore(b, ext, want) {
+    if (obuClassify(b) !== want) return 0;
+    var extHit = (want === 'av2' ? ['av2'] : ['obu', 'av1']).indexOf(ext) >= 0;
+    if (want === 'av2') return extHit ? 0.95 : 0.6;
+    return extHit ? 0.9 : 0.55;
   }
 
   /* ---------------------------------------------------------------------

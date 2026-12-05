@@ -1852,6 +1852,8 @@
     id: 'av2',
     name: 'AV2',
     scanOBUs: scanOBUs,
+    obuTypeName: obuName,
+    isFrameObu: isFrameObu,
     parseSequenceHeader: parseSequenceHeader,
     parseFrameHeader: parseFrameHeaderObu,
     parseAv2C: parseAv2C,

@@ -88,6 +88,17 @@
     AV02: { codec: 'av2', name: 'AV2' }
   };
 
+  /* Resolve an OBU type number to a name, preferring the codec's own table
+   * (AV1 and AV2 assign different meanings to several type numbers). */
+  function obuTypeNameOf(codecId, type) {
+    var mod = codec(codecId);
+    if (mod && typeof mod.obuTypeName === 'function') {
+      var n = mod.obuTypeName(type);
+      if (n && n !== 'Reserved') return n;
+    }
+    return OBU_TYPE[type] || null;
+  }
+
   /* Codec lookup that never throws — the modules land in parallel with this one. */
   function codec(id) {
     try { return MA.getCodec(id); } catch (e) { return null; }
@@ -646,7 +657,8 @@
     return { value: v, bytes: n };
   }
 
-  function parseOBUStream(ctx, formatName) {
+  function parseOBUStream(ctx, formatName, codecId) {
+    if ((codecId || 'av1') === 'av2') return parseAv2OBUStream(ctx, formatName);
     var result = newResult('av1', formatName);
     var data = ctx && ctx.data;
     if (!data || !data.length) {
@@ -855,6 +867,173 @@
   }
 
   /* ==========================================================================
+   * AV2 — raw OBU stream
+   *
+   * AV2 uses the same OBU container concept as AV1 but a different on-disk
+   * layout (see detector.js): each OBU is preceded by a leb128
+   * num_bytes_in_obu, and the OBU header is extension_flag(1) obu_type(5)
+   * obu_tlayer_id(2) with an optional extension byte. The AV2 codec module
+   * already implements this walk as scanOBUs(), so we reuse it and only build
+   * the structure tree / frame index / sequence-header decode on top.
+   * ========================================================================*/
+  function parseAv2OBUStream(ctx, formatName) {
+    var codecId = 'av2';
+    var result = newResult(codecId, formatName);
+    var data = ctx && ctx.data;
+    if (!data || !data.length) {
+      result.notes.push('Empty OBU stream.');
+      return result;
+    }
+    var mod = codec(codecId);
+    var codecName = (mod && mod.name) || 'AV2';
+
+    var group = makeNode('group', 'OBU', 'Open Bitstream Units', 0, data.length);
+    group.expanded = false;
+    result.structures.push(group);
+
+    var obus = (mod && typeof mod.scanOBUs === 'function')
+      ? mod.scanOBUs(data, 0, data.length, MAX_OBU_NODES * 4)
+      : [];
+
+    var frames = [];
+    var seqTables = null;
+    var seqInfo = null;
+    var counts = {};
+    var nodeCap = false;
+    var bytes = 0;
+
+    for (var i = 0; i < obus.length; i++) {
+      var o = obus[i];
+      var start = o.lebStart;                       // include the leb128 length prefix
+      var obuLen = o.payloadEnd - start;
+      var typeName = o.typeName || obuTypeNameOf(codecId, o.type) ||
+        ('OBU type ' + o.type + ' (reserved)');
+      counts[o.type] = (counts[o.type] || 0) + 1;
+      bytes += obuLen;
+
+      if (group.children.length < MAX_OBU_NODES) {
+        var node = makeNode('element', 'OBU', typeName, start, obuLen);
+        nodeField(node, 'num_bytes_in_obu', o.size, o.lebStart, o.lebBytes);
+        nodeField(node, 'obu_header_extension_flag', o.extFlag, o.offset, 1);
+        nodeField(node, 'obu_type', o.type + ' (' + typeName + ')', o.offset, 1);
+        nodeField(node, 'obu_tlayer_id', o.tlayer, o.offset, 1);
+        if (o.extFlag) {
+          nodeField(node, 'obu_mlayer_id', o.mlayer, o.offset + 1, 1);
+          nodeField(node, 'obu_xlayer_id', o.xlayer, o.offset + 1, 1);
+        }
+        nodeNote(node, obuLen + ' bytes, payload @ ' + hex(o.payloadStart, 8));
+        group.children.push(node);
+      } else if (!nodeCap) {
+        nodeCap = true;
+        nodeNote(group, '… further OBU nodes omitted (capped at ' + MAX_OBU_NODES + ').');
+        result.notes.push('Structure tree capped at ' + MAX_OBU_NODES + ' OBUs.');
+      }
+
+      if (o.type === 1 && !seqTables) {
+        // OBU_SEQUENCE_HEADER
+        if (mod && typeof mod.parseSequenceHeader === 'function') {
+          try {
+            var res = mod.parseSequenceHeader(data, o.payloadStart, o.payloadEnd);
+            if (res) {
+              seqInfo = res.info || res;
+              if (res.tables) seqTables = res.tables;
+              else if (res.table) seqTables = [res.table];
+              else if (res.sections) seqTables = res.sections;
+            }
+          } catch (e) {
+            result.notes.push('The AV2 sequence header at ' + hex(o.payloadStart, 8) +
+              ' could not be decoded: ' + msg(e));
+          }
+        } else {
+          result.notes.push('OBU_SEQUENCE_HEADER found but the AV2 codec module is not loaded — ' +
+            'the sequence header (' + (o.payloadEnd - o.payloadStart) + ' bytes @ ' +
+            hex(o.payloadStart, 8) + ') is listed but not decoded.');
+        }
+        frames.push({
+          track: 1, index: frames.length + 1, type: 'header', kind: 'header', codec: codecId,
+          offset: start, size: obuLen, ptsSec: null, dtsSec: null,
+          keyframe: false, label: 'sequence header',
+          tables: seqTables || [synSection('OBU_SEQUENCE_HEADER (undecoded)',
+            hex(o.payloadStart, 8) + ', ' + (o.payloadEnd - o.payloadStart) + ' bytes', [{
+              name: 'num_bytes_in_obu', syntax: 'leb128', bits: o.lebBytes * 8, value: o.size,
+              note: '', offset: o.lebStart, depth: 0
+            }])]
+        });
+      } else if (mod && typeof mod.isFrameObu === 'function' && mod.isFrameObu(o.type)) {
+        if (frames.length < MAX_FRAMES) {
+          frames.push({
+            track: 1, index: frames.length + 1, type: 'frame', kind: 'video', codec: codecId,
+            offset: start, size: obuLen, ptsSec: null, dtsSec: null, durationSec: null,
+            keyframe: undefined, label: typeName,
+            // analyzeOBUs() needs the OBU header to know what it is looking at, so the
+            // sample handed to the codec starts at the length prefix, not the payload.
+            syn: { codec: codecId, kind: 'obu', offset: start, size: obuLen, base: start }
+          });
+        }
+      } else if (seqTables && o.type === 2) {
+        // OBU_TEMPORAL_DELIMITER: nothing to decode, but it marks a frame boundary.
+        if (frames.length < MAX_FRAMES) {
+          frames.push({
+            track: 1, index: frames.length + 1, type: 'td', kind: 'other', codec: codecId,
+            offset: start, size: obuLen, ptsSec: null, dtsSec: null, durationSec: null,
+            keyframe: false, label: typeName,
+            tables: [synSection('OBU_TEMPORAL_DELIMITER', 'marks the start of a temporal unit', [{
+              name: 'num_bytes_in_obu', syntax: 'leb128', bits: o.lebBytes * 8, value: o.size,
+              note: '', offset: o.lebStart, depth: 0
+            }])]
+          });
+        }
+      }
+    }
+
+    if (!frames.length) {
+      result.notes.push('No complete OBU was found — the file may not be a raw AV2 OBU stream.');
+    }
+
+    var w = seqInfo ? (seqInfo.width || seqInfo.maxFrameWidth || seqInfo.max_frame_width) : null;
+    var h = seqInfo ? (seqInfo.height || seqInfo.maxFrameHeight || seqInfo.max_frame_height) : null;
+    var track = {
+      id: 1, type: 'video', codec: codecId, codecName: codecName,
+      profile: seqInfo ? (seqInfo.seqProfile != null ? 'profile ' + seqInfo.seqProfile :
+                          (seqInfo.profile || '')) : '',
+      level: seqInfo ? (seqInfo.seqLevelIdx != null ? 'level ' + seqInfo.seqLevelIdx :
+                        (seqInfo.level || '')) : '',
+      width: w || null, height: h || null, fps: null,
+      sampleRate: null, channels: null, bitDepth: null,
+      durationSec: null, bitrate: null,
+      sampleCount: frames.length,
+      language: '',
+      extra: []
+    };
+    if (seqInfo && seqInfo.bitDepth != null) {
+      track.bitDepth = seqInfo.bitDepth;
+      track.extra.push({ label: 'Bit depth', value: String(seqInfo.bitDepth) });
+    }
+    if (seqInfo && seqInfo.monoChrome != null) {
+      track.extra.push({ label: 'Monochrome', value: seqInfo.monoChrome ? 'yes' : 'no' });
+    }
+    track.extra.push({ label: 'OBUs', value: String(obus.length) });
+    track.extra.push({ label: 'Stream bytes', value: formatSize(bytes) });
+    result.tracks.push(track);
+
+    result.extra.push({ label: 'OBUs', value: String(obus.length) });
+    var names = [];
+    Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; }).forEach(function (t) {
+      var tn = obuTypeNameOf(codecId, Number(t));
+      names.push((tn ? tn.replace('OBU_', '') : 'type ' + t) + '=' + counts[t]);
+    });
+    if (names.length) result.extra.push({ label: 'OBU mix', value: names.join(', ') });
+    if (!seqTables) {
+      result.notes.push('No decodable sequence header was found — dimensions and profile are ' +
+        'unknown for this OBU stream.');
+    }
+
+    frames.sort(function (a, b) { return a.offset - b.offset; });
+    result.frames = frames;
+    return result;
+  }
+
+  /* ==========================================================================
    * H.263 — raw bitstream (22-bit start codes, no Annex-B prefix)
    * ========================================================================*/
 
@@ -1020,11 +1199,15 @@
 
   function parseIvf(ctx) {
     var data = ctx && ctx.data;
-    var headerFourcc = '';
+    var headerFourcc = '';              // the "DKIF" signature at offset 0
+    var codecFourcc = '';               // the codec FourCC at offset 8
     if (data && data.length >= 4) {
       headerFourcc = String.fromCharCode(data[0], data[1], data[2], data[3]);
     }
-    var inner = IVF_FOURCC[headerFourcc] || null;
+    if (data && data.length >= 12) {
+      codecFourcc = String.fromCharCode(data[8], data[9], data[10], data[11]);
+    }
+    var inner = IVF_FOURCC[codecFourcc] || null;
     var formatName = 'IVF' + (inner ? ' (' + inner.name + ')' : '');
     var result = newResult('ivf', formatName);
 
@@ -1036,16 +1219,22 @@
       result.notes.push('Signature is "' + headerFourcc + '", not "DKIF" — continuing anyway.');
     }
 
+    // IVF header layout (all multi-byte fields are little-endian):
+    //   0  signature "DKIF"   4  version         6  header_size
+    //   8  fourcc            12  width          14  height
+    //  16  timebase_den      20  timebase_num   24  frame_count   28  unused
     var br = new MA.ByteReader(data);
-    var version = br.u16le();           // 2
-    var headerSize = br.u16le();        // 4
-    var fourcc = br.fourcc(8);          // 12
-    var width = br.u16le();             // 16
-    var height = br.u16le();            // 18
-    var rateNum = br.u32le();           // 20  timebase numerator
-    var rateDen = br.u32le();           // 24  timebase denominator
-    var frameCount = br.u32le();        // 28
-    br.u32le();                         // 32  unused
+    br.seek(4);
+    var version = br.u16le();           // 4..5
+    var headerSize = br.u16le();        // 6..7
+    var fourcc = codecFourcc;           // 8..11
+    br.seek(12);
+    var width = br.u16le();             // 12..13
+    var height = br.u16le();            // 14..15
+    var rateDen = br.u32le();           // 16..19  timebase denominator
+    var rateNum = br.u32le();           // 20..23  timebase numerator
+    var frameCount = br.u32le();        // 24..27
+    br.u32le();                         // 28..31 unused
 
     if (headerSize < 32 || headerSize > data.length) {
       result.notes.push('IVF header size ' + headerSize + ' is out of range — assuming 32 bytes.');
@@ -1298,8 +1487,16 @@
     }, 'av1', 'AV1 (OBU stream)')
   });
   MA.registerParser({
+    id: 'av2',
+    name: 'AV2 (OBU stream)',
+    extensions: ['av2'],
+    parse: safe(function (ctx) {
+      return parseOBUStream(ctx, 'AV2 (OBU stream)', 'av2');
+    }, 'av2', 'AV2 (OBU stream)')
+  });
+  MA.registerParser({
     id: 'ivf',
-    name: 'IVF (VP8/VP9/AV1)',
+    name: 'IVF (VP8/VP9/AV1/AV2)',
     extensions: ['ivf'],
     parse: safe(function (ctx) {
       return parseIvf(ctx);

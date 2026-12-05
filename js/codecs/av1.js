@@ -1308,6 +1308,7 @@
     id: 'av1',
     name: 'AV1',
     scanOBUs: scanOBUs,
+    obuTypeName: obuName,
     parseSequenceHeader: parseSequenceHeader,
     parseFrameHeader: parseFrameHeaderObu,
     parseAv1C: parseAv1C,
