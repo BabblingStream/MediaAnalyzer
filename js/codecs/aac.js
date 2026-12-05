@@ -88,6 +88,16 @@
   var MPEG_VERSION = { 0: 'MPEG-4 (14496-3)', 1: 'MPEG-2 (13818-7)' };
   var ADTS_PROFILE = ['Main', 'LC', 'SSR', 'LTP'];
 
+  /** id_syn_ele — ISO/IEC 13818-7 Table 12, raw_data_block(). */
+  var SYN_ELE = ['SCE (single_channel_element)', 'CPE (channel_pair_element)',
+                 'CCE (coupling_channel_element)', 'LFE (lfe_channel_element)',
+                 'DSE (data_stream_element)', 'PCE (program_config_element)',
+                 'FIL (fill_element)', 'END'];
+
+  /** window_sequence — ISO/IEC 13818-7 Table 15, ics_info(). */
+  var WINDOW_SEQUENCES = ['ONLY_LONG_SEQUENCE', 'LONG_START_SEQUENCE',
+                          'EIGHT_SHORT_SEQUENCE', 'LONG_STOP_SEQUENCE'];
+
   /* Caps — a damaged stream must never be able to spin the parser. */
   var MAX_FRAMES = 200000;         // hard stop for the frame list
   var SYNTAX_FRAME_LIMIT = 4;      // first N frames also get their header table
@@ -147,8 +157,8 @@
    * variants share. Returns the frame length in samples (1024 or 960).
    */
   function gaSpecificConfig(r, aot, channelConfig, info) {
-    r.depth++;
     r.group('GASpecificConfig()');
+    r.depth++;
     var frameLengthFlag = r.flag('frameLengthFlag', '0 = 1024 samples/frame, 1 = 960 samples/frame');
     var frameLength = frameLengthFlag ? 960 : 1024;
     var dependsOnCoreCoder = r.flag('dependsOnCoreCoder');
@@ -157,11 +167,8 @@
     }
     var extensionFlag = r.flag('extensionFlag');
     if (!channelConfig) {
-      // The channel layout lives in a program_config_element() in this case;
-      // it is a nested, self-sized structure — noted, not decoded.
-      r.depth++;
-      r.group('program_config_element()', 'not decoded — channelConfiguration == 0, layout is in-band');
-      r.depth--;
+      // The channel layout lives in an in-band program_config_element().
+      programConfigElement(r, info);
     }
     if (aot === 6 || aot === 20) r.u('layerNr', 3);
     if (extensionFlag && !r.overrun && r.bitsLeft() >= 8) {
@@ -181,6 +188,214 @@
     }
     r.depth--;
     return frameLength;
+  }
+
+  /**
+   * program_config_element() — ISO/IEC 13818-7 Table 25.
+   * Fully self-delimiting, so it is decoded even though it is rarely present.
+   */
+  function programConfigElement(r, info) {
+    r.group('program_config_element( )');
+    r.depth++;
+    r.u('element_instance_tag', 4);
+    var prof = r.u('profile', 2);
+    r.note(ADTS_PROFILE[prof] || 'reserved');
+    var sfi = r.u('sampling_frequency_index', 4);
+    r.note(MA.formatHz(SAMPLE_RATES[sfi] || 0) || 'reserved index');
+    var nf = r.u('num_front_channel_elements', 4);
+    var ns = r.u('num_side_channel_elements', 4);
+    var nb = r.u('num_back_channel_elements', 4);
+    var nl = r.u('num_lfe_channel_elements', 2);
+    var na = r.u('num_assoc_data_elements', 3);
+    var ncc = r.u('num_valid_cc_elements', 4);
+
+    if (r.u('mono_mixdown_present', 1)) {
+      r.cond('mono_mixdown_present');
+      r.u('mono_mixdown_element_number', 4);
+      r.endBlock();
+    }
+    if (r.u('stereo_mixdown_present', 1)) {
+      r.cond('stereo_mixdown_present');
+      r.u('stereo_mixdown_element_number', 4);
+      r.endBlock();
+    }
+    if (r.u('matrix_mixdown_idx_present', 1)) {
+      r.cond('matrix_mixdown_idx_present');
+      r.u('matrix_mixdown_idx', 2);
+      r.u('pseudo_surround_enable', 1);
+      r.endBlock();
+    }
+
+    function pairs(n, prefix, isCpeName, tagName) {
+      if (!n) return;
+      r.cond('for ( i = 0; i < ' + n + '; i++ )');
+      for (var k = 0; k < n; k++) {
+        if (isCpeName) r.u(isCpeName + '[' + k + ']', 1);
+        r.u(tagName + '[' + k + ']', 4);
+      }
+      r.endBlock();
+    }
+    pairs(nf, 'front', 'front_element_is_cpe', 'front_element_tag_select');
+    pairs(ns, 'side', 'side_element_is_cpe', 'side_element_tag_select');
+    pairs(nb, 'back', 'back_element_is_cpe', 'back_element_tag_select');
+    pairs(nl, 'lfe', null, 'lfe_element_tag_select');
+    pairs(na, 'assoc', null, 'assoc_data_element_tag_select');
+    if (ncc) {
+      r.cond('for ( i = 0; i < num_valid_cc_elements; i++ )');
+      for (var ci = 0; ci < ncc; ci++) {
+        r.u('cc_element_is_ind_sw[' + ci + ']', 1);
+        r.u('valid_cc_element_tag_select[' + ci + ']', 4);
+      }
+      r.endBlock();
+    }
+
+    byteAlign(r, 'byte_alignment( )');
+    var cb = r.u('comment_field_bytes', 8);
+    if (cb) {
+      r.cond('comment_field_bytes > 0');
+      r.group('for ( i = 0; i < comment_field_bytes; i++ ) {');
+      r.depth++;
+      r.u('comment_field_data[0]', 8, cb + ' bytes total');
+      if (cb > 1) r.skip((cb - 1) * 8);
+      r.depth--;
+      r.rows.push({ name: '}', syntax: '', bits: '', value: '', note: '',
+        offset: r.base + Math.floor(r.bitPos() / 8), depth: r.depth,
+        group: true, closing: true });
+      r.endBlock();
+    }
+    r.endBlock();
+
+    if (!info.channels) {
+      // SCE/CPE/LFE element counts give a lower bound on the loudspeakers.
+      info.channels = nf + ns + nb + nl;
+      info.channelLayout = 'program_config_element(): ' +
+        nf + ' front + ' + ns + ' side + ' + nb + ' back + ' + nl + ' LFE';
+    }
+    return info;
+  }
+
+  /** Skip to the next byte boundary, shown as byte_alignment(). */
+  function byteAlign(r, label) {
+    var pad = (8 - (r.bitPos() % 8)) % 8;
+    if (pad) r.skip(pad);
+    r.rows.push({
+      name: label, syntax: '', bits: pad, value: pad + ' fill bits',
+      note: '', offset: r.base + Math.floor(r.bitPos() / 8),
+      depth: r.depth, group: true
+    });
+  }
+
+  /**
+   * ics_info() — ISO/IEC 13818-7 Table 15.
+   * Returns false when predictor data is present: the prediction_used[] loop is
+   * bounded by PRED_SFB_MAX (sample-rate dependent, 14496-3), so the caller
+   * stops instead of guessing a width.
+   */
+  function icsInfo(r) {
+    r.group('ics_info( )');
+    r.depth++;
+    r.u('ics_reserved_bit', 1);
+    var ws = r.u('window_sequence', 2);
+    r.note(WINDOW_SEQUENCES[ws] || '');
+    r.u('window_shape', 1);
+    var ok = true;
+    if (ws === 2) {
+      r.cond('window_sequence == EIGHT_SHORT_SEQUENCE');
+      r.u('max_sfb', 4);
+      r.u('scale_factor_grouping', 7);
+      r.endBlock();
+    } else {
+      r.cond('window_sequence != EIGHT_SHORT_SEQUENCE');
+      r.u('max_sfb', 6);
+      var pred = r.u('predictor_data_present', 1);
+      if (pred) {
+        r.cond('predictor_data_present');
+        r.u('predictor_reset', 1);
+        r.group('prediction_used[sfb] …');
+        r.rows[r.rows.length - 1].note =
+          'bounded by min(max_sfb, PRED_SFB_MAX) — not expanded';
+        r.endBlock();
+        r.endBlock();
+        ok = false;
+      }
+      r.endBlock();
+    }
+    r.endBlock();
+    return ok;
+  }
+
+  /**
+   * raw_data_block() head — the first id_syn_ele and its fixed fields.
+   * Stops at the first entropy-coded structure; returns false when it did.
+   */
+  function rawDataBlockHead(r) {
+    r.group('while ( (id = id_syn_ele) != ID_END ) {');
+    r.depth++;
+    var id = r.u('id_syn_ele', 3);
+    r.note(SYN_ELE[id] || '');
+    var ok = true;
+
+    if (id === 0 || id === 3) {                 /* SCE / LFE */
+      r.u('element_instance_tag', 4);
+      r.group('individual_channel_stream( common_window = 0 )');
+      r.depth++;
+      r.u('global_gain', 8);
+      ok = icsInfo(r);
+      r.group('section_data( ) / scale_factor_data( ) …');
+      r.rows[r.rows.length - 1].note = 'entropy coded — not expanded';
+      r.endBlock();
+    } else if (id === 1) {                      /* CPE */
+      r.u('element_instance_tag', 4);
+      var cw = r.u('common_window', 1);
+      if (cw) {
+        r.cond('common_window');
+        ok = icsInfo(r);
+        if (ok) {
+          var mmp = r.u('ms_mask_present', 2);
+          if (mmp === 1) {
+            r.cond('ms_mask_present == 1');
+            r.group('for ( g ) for ( sfb ) ms_used[g][sfb] …');
+            r.rows[r.rows.length - 1].note = 'not expanded';
+            r.endBlock();
+            r.endBlock();
+          }
+        }
+        r.group('individual_channel_stream( … ) × 2');
+        r.rows[r.rows.length - 1].note = 'entropy coded — not expanded';
+        r.endBlock();
+      } else {
+        r.group('individual_channel_stream( common_window = 0 ) × 2');
+        r.rows[r.rows.length - 1].note = 'entropy coded — not expanded';
+      }
+    } else if (id === 2) {                      /* CCE */
+      r.u('element_instance_tag', 4);
+      r.group('coupling_channel_element payload');
+      r.rows[r.rows.length - 1].note = 'entropy coded — not expanded';
+    } else if (id === 4) {                      /* DSE */
+      r.u('element_instance_tag', 4);
+      var align = r.u('data_byte_align_flag', 1);
+      var cnt = r.u('count', 8);
+      if (cnt === 255) cnt += r.u('esc_count', 8) - 1;
+      if (align) byteAlign(r, 'byte_alignment( )');
+      r.group('data_stream_byte[ i ] × count');
+      r.rows[r.rows.length - 1].note = cnt + ' bytes';
+      if (cnt > 0 && r.bitsLeft() >= cnt * 8) r.skip(cnt * 8);
+    } else if (id === 5) {                      /* PCE */
+      programConfigElement(r, {});
+    } else if (id === 6) {                      /* FIL */
+      var fc = r.u('cnt', 4);
+      if (fc === 15) fc += r.u('esc_count', 8) - 1;
+      r.group('extension_payload( cnt )');
+      r.rows[r.rows.length - 1].note = fc + ' bytes — not expanded';
+    } else if (id === 7) {
+      r.note('END — empty access unit');
+    }
+
+    r.depth--;
+    r.rows.push({ name: '}', syntax: '', bits: '', value: '', note: '',
+      offset: r.base + Math.floor(r.bitPos() / 8), depth: r.depth,
+      group: true, closing: true });
+    return ok;
   }
 
   /**
@@ -217,8 +432,8 @@
 
       /* ---- SBR / PS explicit signalling + backward compatible re-config ---- */
       if (aot === 5 || aot === 29) {
-        r.depth++;
         r.group('// SBR (and PS) explicit signalling');
+        r.depth++;
         // extensionAudioObjectType / sbrPresentFlag / psPresentFlag are implied
         // by the object type here; only the sampling rate is on the wire.
         info.extensionAudioObjectType = 5;
@@ -240,31 +455,23 @@
       if (GA_AOTS.indexOf(aot) >= 0) {
         info.frameLength = gaSpecificConfig(r, aot, chCfg, info);
       } else if (aot === 8) {
-        r.depth++;
         r.group('CELPSpecificConfig()', 'not decoded — CELP excitation is signalled per frame');
-        r.depth--;
         info.frameLength = 0;
       } else if (aot === 39) {
-        r.depth++;
         r.group('// ER AAC ELD config (14496-3 §1.6.2.1 ELDSpecificConfig) — not decoded');
-        r.depth--;
         info.frameLength = 512;
       } else if (aot === 42) {
-        r.depth++;
         r.group('// USACConfig() — not decoded');
-        r.depth--;
         info.frameLength = 0;
       } else {
-        r.depth++;
         r.group('// no specific config decoded for ' + aotName(aot));
-        r.depth--;
         info.frameLength = 1024;
       }
 
       /* ---- epConfig, present for the ER object types only ---- */
       if (EP_CONFIG_AOTS.indexOf(aot) >= 0 && !r.overrun && r.bitsLeft() >= 2) {
-        r.depth++;
         r.group('// error protection config (aot ' + aot + ')');
+        r.depth++;
         var ep = r.u('epConfig', 2);
         r.note(['no error protection', 'reserved', 'error protection (ErrorProtectionSpecificConfig)',
                 'error protection + directMapping'][ep] || '');
@@ -277,11 +484,12 @@
       }
 
       /* ---- trailing sync extension: implicit SBR / PS signalling ---- */
-      if (!r.overrun && r.bitsLeft() >= 16) {
+      if (info.extensionAudioObjectType !== 5 && !r.overrun && r.bitsLeft() >= 16) {
         var syncExt = r.u('syncExtensionType', 11, '0x2B7 signals backward compatible SBR/PS');
         r.note(syncExt === 0x2b7 ? '0x2B7 — backward compatible SBR/PS extension'
                                  : 'unknown extension, ignored');
         if (syncExt === 0x2b7) {
+          r.group('// backward compatible SBR / PS extension');
           r.depth++;
           var extAot = getAudioObjectType(r);
           info.extensionAudioObjectType = extAot;
@@ -298,6 +506,15 @@
                 r.note(psSync === 0x548 ? '0x548 — PS extension' : 'unknown, ignored');
                 if (psSync === 0x548) info.psPresentFlag = !!r.flag('psPresentFlag');
               }
+            }
+          } else if (extAot === 22) {
+            var sbr22 = r.flag('sbrPresentFlag');
+            info.sbrPresentFlag = !!sbr22;
+            if (sbr22) {
+              var esr22 = samplingFrequency(r, 'extensionSamplingFrequencyIndex',
+                'extensionSamplingFrequency');
+              info.extensionSamplingFrequencyIndex = esr22.index;
+              info.extensionSampleRate = esr22.hz;
             }
           }
           r.depth--;
@@ -343,7 +560,7 @@
   function parseADTSHeader(data, off, end, base) {
     off = off || 0;
     end = end == null ? data.length : Math.min(end, data.length);
-    var avail = Math.max(0, Math.min(end - off, 9));    // 7 (or 9 with CRC) bytes max
+    var avail = Math.max(0, Math.min(end - off, 15));   // 7 bytes + up to 4×(2+2) error-check bytes
     var out = { table: null, info: {}, headerLength: 7, frameLength: 0, error: null };
     if (avail < 7) {
       out.error = 'buffer too short for an ADTS header (' + avail + ' bytes)';
@@ -356,6 +573,9 @@
     var r = reader(data, off, avail, base || 0);
     var info = out.info;
     try {
+      /* ---- adts_fixed_header() ---- */
+      r.group('adts_fixed_header( )');
+      r.depth++;
       var sync = r.u('syncword', 12, 'must be 0xFFF');
       if (sync !== 0xfff) {
         r.note('sync mismatch — not an ADTS header');
@@ -371,7 +591,11 @@
       info.protectionAbsent = !!protectionAbsent;
       var profile = r.u('profile', 2);
       var aot = profile + 1;
-      r.note(profile + ' -> audioObjectType ' + aot + ' (' + aotName(aot) + ')');
+      if (id === 1 && profile === 3) {
+        r.note('reserved — 13818-7 Table 31 defines profiles 0 Main, 1 LC, 2 SSR');
+      } else {
+        r.note(profile + ' -> audioObjectType ' + aot + ' (' + aotName(aot) + ')');
+      }
       info.profile = profile;
       info.audioObjectType = aot;
       info.aotName = aotName(aot);
@@ -389,8 +613,11 @@
       info.channelLayout = channelConfigName(chCfg);
       r.flag('original_copy');
       r.flag('home');
+      r.endBlock();
 
       /* ---- adts_variable_header() ---- */
+      r.group('adts_variable_header( )');
+      r.depth++;
       info.copyrightIdentificationBit = r.flag('copyright_identification_bit');
       info.copyrightIdentificationStart = r.flag('copyright_identification_start');
       var frameLength = r.u('aac_frame_length', 13, 'whole frame, header bytes included');
@@ -398,18 +625,45 @@
         '0x7FF = VBR, 0 = CBR with a full buffer, else buffer level');
       info.bufferFullness = fullness;
       info.vbr = fullness === 0x7ff;
-      var rawBlocks = r.u('number_of_raw_data_blocks_in_frame', 2, '0 means one raw_data_block()');
+      var rawBlocks = r.u('number_of_raw_data_blocks_in_frame', 2,
+        '0 means one raw_data_block(), else rawBlocks + 1 blocks');
       info.rawDataBlocks = rawBlocks + 1;
-      if (!protectionAbsent) {
+      r.endBlock();
+
+      /* ---- error check (13818-7 §6.2, Tables 5–7) ---- */
+      var blocks = rawBlocks + 1;
+      if (rawBlocks === 0) {
+        r.group('adts_error_check( )');
+        if (protectionAbsent) r.rows[r.rows.length - 1].note = 'protection_absent = 1 — no crc_check';
         r.depth++;
-        r.group('adts_error_check()');
-        r.u('crc_check', 16, 'CRC over the header and the raw data blocks');
-        r.depth--;
+        if (!protectionAbsent) {
+          r.cond('protection_absent == 0');
+          r.u('crc_check', 16, 'CRC over the header and the raw data block');
+          r.endBlock();
+        }
+        r.endBlock();
+        info.headerLength = 7 + (protectionAbsent ? 0 : 2);
+      } else {
+        r.group('adts_header_error_check( )');
+        if (protectionAbsent) r.rows[r.rows.length - 1].note = 'protection_absent = 1 — no fields';
+        r.depth++;
+        if (!protectionAbsent) {
+          r.cond('protection_absent == 0');
+          r.cond('for ( i = 1; i <= number_of_raw_data_blocks_in_frame; i++ )');
+          for (var bi = 1; bi <= rawBlocks; bi++) r.u('raw_data_block_position[' + bi + ']', 16);
+          r.endBlock();
+          r.u('crc_check', 16, 'CRC over the header');
+          r.endBlock();
+        }
+        r.endBlock();
+        r.group('adts_raw_data_block_error_check( ) × ' + blocks);
+        r.rows[r.rows.length - 1].note = protectionAbsent
+          ? 'protection_absent = 1 — no per-block CRC' : 'crc_check 16 per block';
+        info.headerLength = 7 + (protectionAbsent ? 0 : 2 * blocks);
       }
 
       info.frameLength = frameLength;
-      info.blocks = rawBlocks + 1;
-      info.headerLength = 7 + (protectionAbsent ? 0 : 2);
+      info.blocks = blocks;
       info.samplesPerFrame = 1024;
       // The duration of a frame is 1024 samples per raw_data_block; for an SBR
       // (HE-AAC) stream represented by this core rate the output is twice that.
@@ -569,12 +823,11 @@
   /**
    * Syntax table(s) for one AAC access unit out of MP4/MKV/FLV.
    *
-   * AAC has no per-frame header. Everything after the AudioSpecificConfig is a
-   * raw_data_block() whose element types (SCE/CPE/CCE/LFE/DSE/PCE/FIL) and
-   * Huffman codebooks live inside the entropy-coded payload, so there is no
-   * field list to show without a full decoder. Rather than inventing fields,
-   * this reports the access-unit boundary and echoes the out-of-band
-   * configuration that actually governs the payload.
+   * An ADTS-framed sample is decoded through parseADTSHeader(). A raw access
+   * unit has no frame header, but its raw_data_block() starts with an in-band
+   * id_syn_ele: the first element's fixed fields (element_instance_tag,
+   * global_gain, common_window, ics_info, program_config_element, …) are shown,
+   * and the entropy-coded element payloads are marked as not expanded.
    *
    * @param {Uint8Array} payload sample bytes
    * @param {object} spec { base, size, asc, ascBase, ascInfo, sampleRate,
@@ -585,26 +838,34 @@
     spec = spec || {};
     var base = spec.base || 0;
     var n = payload ? payload.length : 0;
-    var rows = [];
     var cfg = spec.ascInfo || spec.info || {};
     var i;
 
-    rows.push({
-      name: 'access_unit()', syntax: '', bits: '', value: '',
-      note: 'one AAC access unit as framed by the container (no in-band header)',
-      offset: base, depth: 0, group: true
-    });
-    rows.push({
-      name: 'access_unit_size', syntax: '', bits: n * 8, value: n + ' bytes',
-      note: 'from the container sample table (stsz/stts, BlockAdditions, …)',
-      offset: base, depth: 1
-    });
-    rows.push({
-      name: 'raw_data_block()', syntax: '', bits: '', value: '',
-      note: 'entropy coded: SCE/CPE/CCE/LFE/DSE/PCE/FIL elements are id_syn_ele coded ' +
-            'in the bitstream — not decodable without a full AAC decoder',
-      offset: base, depth: 1, group: true
-    });
+    /* An ADTS-framed sample still carries adts_fixed/variable_header() in band. */
+    if (n >= 7 && payload[0] === 0xff && (payload[1] & 0xf6) === 0xf0) {
+      var adts = parseADTSHeader(payload, 0, n, base);
+      if (adts.table) {
+        adts.table.title = 'adts_frame()';
+        return [adts.table];
+      }
+    }
+
+    var r = reader(payload || new Uint8Array(0), 0, n, base);
+    r.group('access_unit( )');
+    r.depth++;
+    r._rec('access_unit_size', '=', 0, n + ' bytes',
+      'from the container sample table (stsz/stts, BlockAdditions, …)');
+    if (n > 0) {
+      try {
+        rawDataBlockHead(r);
+      } catch (e) {
+        r.group('raw_data_block( )', 'parse error: ' + String(e && e.message || e));
+      }
+    } else {
+      r.group('raw_data_block( )', 'empty access unit');
+    }
+    r.endBlock();
+    var rows = r.rows;
 
     // Enumerate the configuration values that are known out of band.
     var cfgRows = [
@@ -633,16 +894,18 @@
         note: row[2] || '', offset: -1, depth: 2
       });
     }
-    if (!shown) {
+    if (!shown && spec.asc) {
       rows.push({
         name: '// AudioSpecificConfig', syntax: '', bits: '', value: '',
-        note: 'not supplied — pass spec.asc / spec.ascInfo to decode it here',
+        note: 'not decoded — pass spec.ascInfo to echo it here',
         offset: -1, depth: 1, group: true
       });
     }
 
-    var tables = [synSection('raw_data_block()',
-      'AAC access unit, ' + n + ' bytes — no per-frame syntax elements to show', rows)];
+    var tables = [synSection('access_unit()',
+      'AAC access unit, ' + n + ' bytes — ' +
+      (n > 0 ? 'first id_syn_ele decoded, element payloads are entropy coded'
+             : 'empty payload'), rows)];
 
     // When the container also hands us the config bytes, decode them alongside.
     if (spec.asc && spec.asc.length) {
