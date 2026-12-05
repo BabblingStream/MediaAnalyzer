@@ -34,17 +34,44 @@
 
   /* ----------------------------------------------------------------- GUIDs */
 
+  /* Top-level, Header Object and Header Extension Object GUIDs from the
+   * ASF specification (Appendix A, "Top-level ASF object GUIDS"). */
   var GUID = {
     HEADER: '75b22630-668e-11cf-a6d9-00aa0062ce6c',
     DATA: '75b22636-668e-11cf-a6d9-00aa0062ce6c',
     SIMPLE_INDEX: '33000890-e5b1-11cf-89f4-00a0c90349cb',
+    INDEX: 'd6e229d3-35da-11d1-9034-00a0c90349be',
+    MEDIA_OBJECT_INDEX: 'feb103f8-12ad-4c64-840f-2a1d2f7ad48c',
+    TIMECODE_INDEX: '3cb73fd0-0c4a-4803-953d-edf7b6228f0c',
     FILE_PROPERTIES: '8cabdca1-a947-11cf-8ee4-00c00c205365',
     STREAM_PROPERTIES: 'b7dc0791-a9b7-11cf-8ee6-00c00c205365',
     HEADER_EXTENSION: '5fbf03b5-a92e-11cf-8ee3-00c00c205365',
     CODEC_LIST: '86d15240-311d-11d0-a3a4-00a0c90348f6',
+    SCRIPT_COMMAND: '1efb1a30-0b62-11d0-a39b-00a0c90348f6',
+    MARKER: 'f487cd01-a951-11cf-8ee6-00c00c205365',
+    BITRATE_MUTUAL_EXCLUSION: 'd6e229dc-35da-11d1-9034-00a0c90349be',
+    ERROR_CORRECTION: '75b22635-668e-11cf-a6d9-00aa0062ce6c',
     CONTENT_DESC: '75b22633-668e-11cf-a6d9-00aa0062ce6c',
     EXT_CONTENT_DESC: 'd2d0a440-e307-11d2-97f0-00a0c95ea850',
+    CONTENT_BRANDING: '2211b3fa-bd23-11d2-b4b7-00a0c955fc6e',
+    STREAM_BITRATE_PROPERTIES: '7bf875ce-468d-11d1-8d82-006097c9a2b2',
+    CONTENT_ENCRYPTION: '2211b3fb-bd23-11d2-b4b7-00a0c955fc6e',
+    EXT_CONTENT_ENCRYPTION: '298ae614-2622-4c17-b935-dae07ee9289c',
+    DIGITAL_SIGNATURE: '2211b3fc-bd23-11d2-b4b7-00a0c955fc6e',
+    PADDING: '1806d474-cadf-4509-a4ba-9aabcb96aae8',
+    /* Header Extension Object children. */
+    EXTENDED_STREAM_PROPERTIES: '14e6a5cb-c672-4332-8399-a96952065b5a',
+    ADVANCED_MUTUAL_EXCLUSION: 'a08649cf-4775-4670-8a16-6e35357566cd',
+    GROUP_MUTUAL_EXCLUSION: 'd1465a40-5a79-4338-b71b-e36b8fd6c249',
+    STREAM_PRIORITIZATION: 'd4fed15b-88d3-454f-81f0-ed5c45999e24',
+    BANDWIDTH_SHARING: 'a69609e6-517b-11d2-b6af-00c04fd908e9',
+    LANGUAGE_LIST: '7c4346a9-efe0-4bfc-b229-393ede415c85',
     METADATA: 'c5f8cbea-5baf-4877-8467-aa8c44fa4cca',
+    METADATA_LIBRARY: '44231c94-9498-49d1-a141-1d134e457054',
+    INDEX_PARAMETERS: 'd6e229df-35da-11d1-9034-00a0c90349be',
+    MEDIA_OBJECT_INDEX_PARAMETERS: '6b203bad-3f11-48e4-aca8-d7613de2cfa7',
+    TIMECODE_INDEX_PARAMETERS: 'f55e496d-9797-4b5d-8c8b-604dfe9bfb24',
+    /* Stream type GUIDs. */
     STREAM_VIDEO: 'bc19efc0-5b4d-11cf-a8fd-00805f5c442b',
     STREAM_AUDIO: 'f8699e40-5b4d-11cf-a8fd-00805f5c442b',
     STREAM_JFIF: 'b61eb1b0-5b4d-11cf-a8fd-00805f5c442b',
@@ -57,13 +84,36 @@
   OBJECT_NAMES[GUID.HEADER] = 'Header Object';
   OBJECT_NAMES[GUID.DATA] = 'Data Object';
   OBJECT_NAMES[GUID.SIMPLE_INDEX] = 'Simple Index Object';
+  OBJECT_NAMES[GUID.INDEX] = 'Index Object';
+  OBJECT_NAMES[GUID.MEDIA_OBJECT_INDEX] = 'Media Object Index Object';
+  OBJECT_NAMES[GUID.TIMECODE_INDEX] = 'Timecode Index Object';
   OBJECT_NAMES[GUID.FILE_PROPERTIES] = 'File Properties Object';
   OBJECT_NAMES[GUID.STREAM_PROPERTIES] = 'Stream Properties Object';
   OBJECT_NAMES[GUID.HEADER_EXTENSION] = 'Header Extension Object';
   OBJECT_NAMES[GUID.CODEC_LIST] = 'Codec List Object';
+  OBJECT_NAMES[GUID.SCRIPT_COMMAND] = 'Script Command Object';
+  OBJECT_NAMES[GUID.MARKER] = 'Marker Object';
+  OBJECT_NAMES[GUID.BITRATE_MUTUAL_EXCLUSION] = 'Bitrate Mutual Exclusion Object';
+  OBJECT_NAMES[GUID.ERROR_CORRECTION] = 'Error Correction Object';
   OBJECT_NAMES[GUID.CONTENT_DESC] = 'Content Description Object';
   OBJECT_NAMES[GUID.EXT_CONTENT_DESC] = 'Extended Content Description Object';
+  OBJECT_NAMES[GUID.CONTENT_BRANDING] = 'Content Branding Object';
+  OBJECT_NAMES[GUID.STREAM_BITRATE_PROPERTIES] = 'Stream Bitrate Properties Object';
+  OBJECT_NAMES[GUID.CONTENT_ENCRYPTION] = 'Content Encryption Object';
+  OBJECT_NAMES[GUID.EXT_CONTENT_ENCRYPTION] = 'Extended Content Encryption Object';
+  OBJECT_NAMES[GUID.DIGITAL_SIGNATURE] = 'Digital Signature Object';
+  OBJECT_NAMES[GUID.PADDING] = 'Padding Object';
+  OBJECT_NAMES[GUID.EXTENDED_STREAM_PROPERTIES] = 'Extended Stream Properties Object';
+  OBJECT_NAMES[GUID.ADVANCED_MUTUAL_EXCLUSION] = 'Advanced Mutual Exclusion Object';
+  OBJECT_NAMES[GUID.GROUP_MUTUAL_EXCLUSION] = 'Group Mutual Exclusion Object';
+  OBJECT_NAMES[GUID.STREAM_PRIORITIZATION] = 'Stream Prioritization Object';
+  OBJECT_NAMES[GUID.BANDWIDTH_SHARING] = 'Bandwidth Sharing Object';
+  OBJECT_NAMES[GUID.LANGUAGE_LIST] = 'Language List Object';
   OBJECT_NAMES[GUID.METADATA] = 'Metadata Object';
+  OBJECT_NAMES[GUID.METADATA_LIBRARY] = 'Metadata Library Object';
+  OBJECT_NAMES[GUID.INDEX_PARAMETERS] = 'Index Parameters Object';
+  OBJECT_NAMES[GUID.MEDIA_OBJECT_INDEX_PARAMETERS] = 'Media Object Index Parameters Object';
+  OBJECT_NAMES[GUID.TIMECODE_INDEX_PARAMETERS] = 'Timecode Index Parameters Object';
 
   /* ------------------------------------------------------------ codec maps */
 
@@ -171,6 +221,8 @@
       d: d, br: br, result: result,
       streams: {},          // stream id -> track descriptor
       streamOrder: [],
+      extStreams: {},       // stream id -> Extended Stream Properties
+      bitrateRecords: {},   // stream id -> average bitrate (bits/s)
       file: null,           // captured File Properties fields
       dataInfo: null        // { off, size, packets, payloadStart }
     };
@@ -209,12 +261,16 @@
         nodeField(headerNode, 'Object Size', osize + ' bytes', p + 16, 8);
         var numChildren = u32(d, body);
         nodeField(headerNode, 'Number of Header Objects', numChildren, body, 4);
-        // ffmpeg skips two bytes here (avio_rl32 + avio_r8 + avio_r8);
-        // on-disk fixtures carry 0x01 0x02 before the first child object.
+        // Reserved1 must be 0x01, Reserved2 must be 0x02; a mismatch means
+        // the content should be rejected.
         nodeField(headerNode, 'Reserved1', '0x' + MA.pad(d[body + 4].toString(16), 2),
                   body + 4, 1);
         nodeField(headerNode, 'Reserved2', '0x' + MA.pad(d[body + 5].toString(16), 2),
                   body + 5, 1);
+        if (d[body + 4] !== 0x01 || d[body + 5] !== 0x02) {
+          nodeNote(headerNode, 'Reserved1/Reserved2 should be 0x01/0x02; ' +
+            'content with other values may be rejected.');
+        }
         st.result.structures.push(headerNode);
         walkChildren(st, body + 6, bodyEnd, headerNode, numChildren);
       } else if (g === GUID.DATA) {
@@ -223,7 +279,10 @@
         var node = makeNode('box', g, OBJECT_NAMES[g] || ('ASF Object ' + g), p, osize);
         nodeField(node, 'Object GUID', g, p, 16);
         nodeField(node, 'Object Size', osize + ' bytes', p + 16, 8);
-        if (bodyEnd - body >= 16) nodeField(node, 'Payload', (osize - 24) + ' bytes', body, osize - 24);
+        if (g === GUID.SIMPLE_INDEX) parseSimpleIndex(st, p, osize, node);
+        else if (bodyEnd - body >= 16) {
+          nodeField(node, 'Payload', (osize - 24) + ' bytes', body, osize - 24);
+        }
         node.expanded = false;
         st.result.structures.push(node);
       }
@@ -250,8 +309,19 @@
       else if (g === GUID.CODEC_LIST) parseCodecList(st, p, osize, node);
       else if (g === GUID.CONTENT_DESC) parseContentDesc(st, p, osize, node);
       else if (g === GUID.EXT_CONTENT_DESC) parseExtContentDesc(st, p, osize, node);
-      else if (g === GUID.METADATA) parseMetadata(st, p, osize, node, true);
-      else nodeNote(node, (osize - 24) + ' bytes (not decoded)');
+      else if (g === GUID.METADATA || g === GUID.METADATA_LIBRARY) {
+        parseMetadata(st, p, osize, node, true);
+      } else if (g === GUID.EXTENDED_STREAM_PROPERTIES) {
+        parseExtendedStreamProperties(st, p, osize, node);
+      } else if (g === GUID.STREAM_BITRATE_PROPERTIES) {
+        parseStreamBitrateProperties(st, p, osize, node);
+      } else if (g === GUID.PADDING) {
+        nodeNote(node, 'Padding, ' + (osize - 24) + ' bytes (ignored by readers)');
+      } else if (g === GUID.SIMPLE_INDEX) {
+        parseSimpleIndex(st, p, osize, node);
+      } else {
+        nodeNote(node, (osize - 24) + ' bytes (not decoded)');
+      }
 
       parent.children.push(node);
       p += osize;
@@ -271,6 +341,11 @@
     map[GUID.CONTENT_DESC] = 'Content Description';
     map[GUID.EXT_CONTENT_DESC] = 'Extended Content Description';
     map[GUID.METADATA] = 'Metadata';
+    map[GUID.METADATA_LIBRARY] = 'Metadata Library';
+    map[GUID.EXTENDED_STREAM_PROPERTIES] = 'Extended Stream Properties';
+    map[GUID.STREAM_BITRATE_PROPERTIES] = 'Stream Bitrate Properties';
+    map[GUID.SIMPLE_INDEX] = 'Simple Index';
+    map[GUID.PADDING] = 'Padding';
     return map[g] || g.slice(0, 8);
   }
 
@@ -293,9 +368,9 @@
     nodeField(node, 'Play Duration', (playTime / 1e7).toFixed(3) + ' s', b + 40, 8);
     var sendTime = u64(d, b + 48);
     nodeField(node, 'Send Duration', (sendTime / 1e7).toFixed(3) + ' s', b + 48, 8);
-    var preroll = u32(d, b + 56);
-    nodeField(node, 'Preroll', preroll + ' ms', b + 56, 4);
-    nodeField(node, 'Reserved (Ignore)', u32(d, b + 60), b + 60, 4);
+    // Preroll is a QWORD (100-ns units) — not a DWORD plus a reserved field.
+    var preroll = u64(d, b + 56);
+    nodeField(node, 'Preroll', preroll + ' ms', b + 56, 8);
     var flags = u32(d, b + 64);
     nodeField(node, 'Flags', '0x' + MA.pad(flags.toString(16), 8) +
       ' (broadcast=' + (flags & 1) + ', seekable=' + ((flags >> 1) & 1) + ')', b + 64, 4);
@@ -356,8 +431,8 @@
         Math.min(ecLen, 16));
     }
 
+    if (!st.streams[streamId]) st.streamOrder.push(streamId);
     st.streams[streamId] = stream;
-    st.streamOrder.push(streamId);
   }
 
   /**
@@ -454,6 +529,154 @@
     nodeField(node, 'Header Extension Data Length', extLen + ' bytes', b + 18, 4);
     var start = b + 22, end = Math.min(p + size, start + extLen);
     walkChildren(st, start, end, node, 16);
+  }
+
+  /* ------------------------------------------- Extended Stream Properties */
+
+  /**
+   * Extended Stream Properties Object (Header Extension child). Carries the
+   * per-stream bitrate, language index and average time per frame, followed by
+   * Stream Names, Payload Extension Systems and optionally an embedded Stream
+   * Properties Object.
+   */
+  function parseExtendedStreamProperties(st, p, size, node) {
+    var d = st.d;
+    var b = p + 24, end = p + size;
+    if (end - b < 64) {
+      nodeNote(node, 'Object is shorter than the 64-byte fixed header.');
+      return;
+    }
+    nodeField(node, 'Start Time', u64(d, b) + ' (100ns)', b, 8);
+    nodeField(node, 'End Time', u64(d, b + 8) + ' (100ns)', b + 8, 8);
+    var dataBitrate = u32(d, b + 16);
+    nodeField(node, 'Data Bitrate', MA.formatBitrate(dataBitrate), b + 16, 4);
+    nodeField(node, 'Buffer Size', u32(d, b + 20) + ' bytes', b + 20, 4);
+    nodeField(node, 'Initial Buffer Fullness', u32(d, b + 24), b + 24, 4);
+    nodeField(node, 'Alternate Data Bitrate', MA.formatBitrate(u32(d, b + 28)), b + 28, 4);
+    nodeField(node, 'Alternate Buffer Size', u32(d, b + 32) + ' bytes', b + 32, 4);
+    nodeField(node, 'Alternate Initial Buffer Fullness', u32(d, b + 36), b + 36, 4);
+    nodeField(node, 'Maximum Object Size', u32(d, b + 40) + ' bytes', b + 40, 4);
+    var flags = u32(d, b + 44);
+    nodeField(node, 'Flags', '0x' + MA.pad(flags.toString(16), 8) +
+      ' (reliable=' + (flags & 1) + ', seekable=' + ((flags >> 1) & 1) +
+      ', no-cleanpoints=' + ((flags >> 2) & 1) +
+      ', resend-live-cleanpoints=' + ((flags >> 3) & 1) + ')', b + 44, 4);
+    var streamNum = u16(d, b + 48);
+    var langIndex = u16(d, b + 50);
+    nodeField(node, 'Stream Number', streamNum, b + 48, 2);
+    nodeField(node, 'Stream Language ID Index', langIndex, b + 50, 2);
+    var avgFrame = u64(d, b + 52);
+    nodeField(node, 'Average Time Per Frame', avgFrame + ' (100ns)',
+              b + 52, 8);
+    var nameCount = u16(d, b + 60);
+    var extCount = u16(d, b + 62);
+    nodeField(node, 'Stream Name Count', nameCount, b + 60, 2);
+    nodeField(node, 'Payload Extension System Count', extCount, b + 62, 2);
+
+    var q = b + 64;
+    var names = [];
+    for (var i = 0; i < nameCount && q + 4 <= end; i++) {
+      var nLang = u16(d, q), nLen = u16(d, q + 2);
+      q += 4;
+      if (q + nLen > end) break;
+      var name = utf16(d, q, nLen);
+      names.push(name);
+      nodeField(node, 'Stream Name #' + (i + 1) +
+        (nLang ? ' (language index ' + nLang + ')' : ''), JSON.stringify(name),
+        q, Math.min(nLen, 32));
+      q += nLen;
+    }
+    for (var e = 0; e < extCount && q + 22 <= end; e++) {
+      var extGuid = st.br.guid(q);
+      var extSize = u16(d, q + 16);
+      var infoLen = u32(d, q + 18);
+      q += 22;
+      var infoOff = q;
+      q += infoLen;
+      if (q > end) { q = end; break; }
+      nodeField(node, 'Payload Extension System #' + (e + 1),
+        extGuid + ', ' + extSize + ' byte payload extension' +
+        (infoLen ? ', ' + infoLen + ' bytes of info' : ''),
+        infoOff - 22, Math.min(22 + infoLen, 40));
+    }
+
+    // An embedded Stream Properties Object may follow the extension systems.
+    if (q + 24 <= end) {
+      var innerGuid = st.br.guid(q);
+      var innerSize = u64(d, q + 16);
+      if (innerGuid === GUID.STREAM_PROPERTIES && innerSize >= 24 &&
+          q + innerSize <= end) {
+        var inner = makeNode('box', 'stream-properties',
+                             'Stream Properties Object (embedded)', q, innerSize);
+        nodeField(inner, 'Object GUID', innerGuid, q, 16);
+        nodeField(inner, 'Object Size', innerSize + ' bytes', q + 16, 8);
+        parseStreamProperties(st, q, innerSize, inner);
+        node.children.push(inner);
+      }
+    }
+
+    st.extStreams[streamNum] = {
+      dataBitrate: dataBitrate, languageIndex: langIndex,
+      avgTimePerFrame: avgFrame, names: names
+    };
+    var stream = st.streams[streamNum];
+    if (stream) applyExtStream(stream, st.extStreams[streamNum]);
+  }
+
+  function applyExtStream(stream, ext) {
+    if (!ext) return;
+    if (ext.dataBitrate) stream.avgBitrate = ext.dataBitrate;
+    if (ext.avgTimePerFrame) {
+      stream.avgTimePerFrame = ext.avgTimePerFrame / 1e7;
+    }
+    if (ext.names && ext.names.length) stream.streamName = ext.names[0];
+    stream.languageIndex = ext.languageIndex;
+  }
+
+  /* ----------------------------------------- Stream Bitrate Properties */
+
+  function parseStreamBitrateProperties(st, p, size, node) {
+    var d = st.d;
+    var q = p + 24, end = p + size;
+    if (q + 2 > end) return;
+    var count = u16(d, q);
+    nodeField(node, 'Bitrate Records Count', count, q, 2);
+    q += 2;
+    for (var i = 0; i < count && q + 6 <= end; i++) {
+      var flags = u16(d, q);
+      var streamNum = flags & 0x7f;
+      var bitrate = u32(d, q + 2);
+      nodeField(node, 'Record #' + (i + 1) + ' (stream #' + streamNum + ')',
+        MA.formatBitrate(bitrate), q, 6);
+      if (streamNum) st.bitrateRecords[streamNum] = bitrate;
+      q += 6;
+    }
+  }
+
+  /* -------------------------------------------------- Simple Index Object */
+
+  function parseSimpleIndex(st, p, size, node) {
+    var d = st.d;
+    var b = p + 24, end = p + size;
+    if (end - b < 32) return;
+    nodeField(node, 'File ID', st.br.guid(b), b, 16);
+    var interval = u64(d, b + 16);
+    nodeField(node, 'Index Entry Time Interval',
+      interval + ' (100ns = ' + (interval / 1e7).toFixed(3) + ' s)', b + 16, 8);
+    nodeField(node, 'Maximum Packet Count', u32(d, b + 24), b + 24, 4);
+    var count = u32(d, b + 28);
+    nodeField(node, 'Index Entries Count', count, b + 28, 4);
+
+    var q = b + 32, shown = Math.min(count, 8);
+    for (var i = 0; i < shown && q + 6 <= end; i++) {
+      var packetNumber = u32(d, q), packetCount = u16(d, q + 4);
+      nodeField(node, 'Entry #' + (i + 1),
+        'packet ' + packetNumber + ', count ' + packetCount, q, 6);
+      q += 6;
+    }
+    if (count > shown) {
+      nodeNote(node, (count - shown) + ' further entries (6 bytes each) not listed.');
+    }
   }
 
   /* ------------------------------------------------------------- Codec List */
@@ -858,11 +1081,23 @@
         extra: []
       };
 
+      applyExtStream(s, st.extStreams[id]);
+      if (!track.bitrate) {
+        if (s.avgBitrate) track.bitrate = s.avgBitrate;
+        else if (st.bitrateRecords[id]) track.bitrate = st.bitrateRecords[id];
+      }
+      if (s.streamName) track.extra.push({ label: 'Stream name', value: s.streamName });
+      if (s.languageIndex) {
+        track.extra.push({ label: 'Language index', value: s.languageIndex });
+      }
+
       if (s.kind === 'video') {
         track.width = s.width;
         track.height = s.height;
         if (durationSec > 0 && sampleCount > 0) {
           track.fps = sampleCount / durationSec;
+        } else if (s.avgTimePerFrame > 0) {
+          track.fps = 1 / s.avgTimePerFrame;
         }
         if (s.depth) track.extra.push({ label: 'Bit depth', value: s.depth });
       } else {
