@@ -74,7 +74,6 @@
   var EMPHASIS = ['none', '50/15 ms', 'reserved', 'CCITT J.17'];
   var BLOCK_TYPES = ['normal (long blocks)', 'start block', 'three short blocks (window switching)',
     'end block'];
-  var SCFSI_NAMES = ['scalefactors from granule 0', 'scalefactors shared with granule 0'];
 
   /** ID3v1 genre list (0..191; 148..191 are the Winamp extensions). */
   var GENRES = [
@@ -176,10 +175,14 @@
     return mono ? 9 : 17;
   }
 
-  function modeExtensionName(layer, v) {
+  function modeExtensionName(layer, v, versionBit) {
     if (layer === 3) {
-      return 'intensity stereo ' + ((v & 1) ? 'on' : 'off') +
-             ', MS stereo ' + ((v & 2) ? 'on' : 'off');
+      if (versionBit === 3) {
+        return 'intensity stereo ' + ((v & 1) ? 'on' : 'off') +
+               ', MS stereo ' + ((v & 2) ? 'on' : 'off');
+      }
+      /* 13818-3 LSF Layer III keeps only intensity stereo; bit 1 is reserved. */
+      return 'intensity stereo ' + ((v & 1) ? 'on' : 'off') + ', bit 1 reserved';
     }
     return MODE_EXT_L12[v] || 'reserved';
   }
@@ -261,7 +264,8 @@
       var channelMode = r.u('channel_mode', 2);
       r.note(CHANNEL_MODES[channelMode]);
       var modeExt = r.u('mode_extension', 2);
-      r.note(channelMode === 1 ? modeExtensionName(layer, modeExt) : 'not meaningful here');
+      r.note(channelMode === 1 ? modeExtensionName(layer, modeExt, versionBit)
+                               : 'not meaningful here');
       var copyright = r.flag('copyright');
       var original = r.flag('original');
       var emphasis = r.u('emphasis', 2);
@@ -317,13 +321,13 @@
       info.channelModeName = CHANNEL_MODES[channelMode];
       info.channels = channelMode === 3 ? 1 : 2;
       info.modeExtension = modeExt;
-      info.modeExtensionName = modeExtensionName(layer, modeExt);
+      info.modeExtensionName = modeExtensionName(layer, modeExt, versionBit);
       info.copyright = !!copyright;
       info.original = !!original;
       info.emphasis = EMPHASIS[emphasis];
       info.samplesPerFrame = spf;
       info.frameLength = frameLength;
-      info.headerLength = 4 + (crc ? 0 : 0);        // 4 bytes; the CRC is 2 more
+      info.headerLength = 4 + (protectionBit ? 0 : 2);
       info.crcBytes = protectionBit ? 0 : 2;
       info.sideInfoBytes = layer === 3 ? sideInfoBytes(versionBit, channelMode) : 0;
       info.duration = sampleRate > 0 ? spf / sampleRate : 0;
@@ -368,8 +372,8 @@
     var info = { offset: (base || 0) + off, mpeg1: mpeg1, granules: granules,
                  channels: nch, sideInfoBytes: bytes, granules_info: [] };
     try {
-      r.depth++;
       r.group('side_info()' + (mpeg1 ? '' : '  // MPEG-2/2.5 LSF layout'));
+      r.depth++;
       info.mainDataBegin = r.u('main_data_begin', mpeg1 ? 9 : 8,
         'bytes of main data that belong to this frame but precede it');
       r.note((info.mainDataBegin ? info.mainDataBegin + ' bytes from earlier frames — ' : '') +
@@ -377,13 +381,17 @@
       r.u('private_bits', mpeg1 ? (nch === 1 ? 5 : 3) : (nch === 1 ? 1 : 2));
 
       if (mpeg1) {
-        r.depth++;
         r.group('scfsi[ch][band] — scalefactor selection information');
+        r.depth++;
         info.scfsi = [];
         for (var c = 0; c < nch; c++) {
           var row = [];
           for (var b = 0; b < 4; b++) {
-            row.push(r.flag('scfsi[' + c + '][' + b + ']', SCFSI_NAMES[0]));
+            var sv = r.flag('scfsi[' + c + '][' + b + ']');
+            r.rows[r.rows.length - 1].note = sv
+              ? 'granule 1 reuses the granule 0 scalefactors'
+              : 'scalefactors coded in both granules';
+            row.push(sv);
           }
           info.scfsi.push(row);
         }
@@ -391,11 +399,11 @@
       }
 
       for (var gr = 0; gr < granules; gr++) {
-        r.depth++;
         r.group(mpeg1 ? 'granule ' + gr : 'granule 0 (LSF: one 576-sample granule)');
+        r.depth++;
         for (var ch = 0; ch < nch; ch++) {
-          r.depth++;
           r.group('channel ' + ch);
+          r.depth++;
           var gi = { granule: gr, channel: ch };
           gi.part2_3_length = r.u('part2_3_length', 12,
             'bits of scalefactors and Huffman data for this channel');
@@ -412,26 +420,26 @@
             r.note(BLOCK_TYPES[gi.block_type] || 'reserved');
             gi.mixed_block_flag = r.flag('mixed_block_flag',
               'short blocks 0-1 stay long (MPEG-1 only)');
-            gi.table_select = [
-              r.u('table_select[0]', 5), r.u('table_select[1]', 5)
-            ];
+            gi.table_select = [];
             for (var ts = 0; ts < 2; ts++) {
-              r.note('region ' + ts + ': ' + codebookName(gi.table_select[ts]));
+              var tsv = r.u('table_select[' + ts + ']', 5);
+              r.rows[r.rows.length - 1].note = 'region ' + ts + ': ' + codebookName(tsv);
+              gi.table_select.push(tsv);
             }
-            gi.subblock_gain = [
-              r.u('subblock_gain[0]', 3), r.u('subblock_gain[1]', 3),
-              r.u('subblock_gain[2]', 3)
-            ];
-            for (var sg = 0; sg < 3; sg++) r.note('window ' + sg + ' gain');
+            gi.subblock_gain = [];
+            for (var sg = 0; sg < 3; sg++) {
+              gi.subblock_gain.push(r.u('subblock_gain[' + sg + ']', 3,
+                'window ' + sg + ' gain: 2^(-8×value) relative to global_gain'));
+            }
             // With window switching the region counts are implied, not coded.
             gi.region0_count = (gi.block_type === 2 && !gi.mixed_block_flag) ? 8 : 7;
             gi.region1_count = 20 - gi.region0_count;
           } else {
-            gi.table_select = [
-              r.u('table_select[0]', 5), r.u('table_select[1]', 5), r.u('table_select[2]', 5)
-            ];
+            gi.table_select = [];
             for (var t2 = 0; t2 < 3; t2++) {
-              r.note('region ' + t2 + ': ' + codebookName(gi.table_select[t2]));
+              var t2v = r.u('table_select[' + t2 + ']', 5);
+              r.rows[r.rows.length - 1].note = 'region ' + t2 + ': ' + codebookName(t2v);
+              gi.table_select.push(t2v);
             }
             gi.region0_count = r.u('region0_count', 4);
             gi.region1_count = r.u('region1_count', 3);
@@ -453,7 +461,7 @@
         r.depth--;
       }
 
-      if (!r.bitsLeft() || r.overrun) r.note('side info truncated');
+      if (r.overrun) r.note('side info truncated');
       info.decodedBits = r.bitPos();
 
       return {
@@ -475,11 +483,12 @@
    * Frame header + Layer III side info in one call (what the panel shows for a
    * frame that is not the first one).
    */
-  function parseFrame(data, off, end, ctx) {
+  function parseFrame(data, off, end, ctx, base) {
     ctx = ctx || {};
+    base = base || 0;
     end = end == null ? data.length : Math.min(end, data.length);
-    var tables = [], info = { offset: off, size: end - off };
-    var h = parseFrameHeader(data, off, 0);
+    var tables = [], info = { offset: base + off, size: end - off };
+    var h = parseFrameHeader(data, off, base);
     if (h.table) tables.push(h.table);
     info.header = h.info;
     if (h.error) {
@@ -489,12 +498,19 @@
     if (h.info.layer === 3 && h.info.frameLength) {
       var siOff = off + 4 + h.info.crcBytes;
       if (siOff + h.info.sideInfoBytes <= end) {
-        var si = parseSideInfo(data, siOff, h.info, 0);
+        var si = parseSideInfo(data, siOff, h.info, base);
         if (si.table) tables.push(si.table);
         info.sideInfo = si.info;
       }
     }
     return { tables: tables, info: info };
+  }
+
+  /** Lazy recipe entry point: header + Layer III side_info() for one frame. */
+  function buildSampleSyntax(payload, spec) {
+    spec = spec || {};
+    var res = parseFrame(payload, 0, payload.length, spec.ctx, spec.base || 0);
+    return res.tables;
   }
 
   /* ======================================================================
@@ -988,11 +1004,11 @@
       }
       if (hasBytes) info.bytes = r.u('bytes', 32, 'total stream length in bytes');
       if (hasToc) {
-        var table = r.bytes('toc', 100, 'seek table: 100 positions in 1/256ths of the stream');
-        table.bits = 800;
+        r.bytes('toc', 100, 'seek table: 100 positions in 1/256ths of the stream');
+        r.rows[r.rows.length - 1].bits = 800;
         info.toc = data.subarray(r.bytePos() - 100, r.bytePos());
       }
-      if (hasQuality) info.quality = r.u('quality', 8, 'quality indicator, 0..100');
+      if (hasQuality) info.quality = r.u('quality', 32, 'quality indicator, 0..100');
 
       // ---- LAME / Lavc / GOGO extension ----
       var stop = Math.min(data.length, off + 0x78 + 40);
@@ -1039,8 +1055,8 @@
         info.lame = lame;
 
         // Rows for the extension, at the same positions used above.
-        r.depth++;
         r.group('LAME extension (offsets relative to the encoder string)');
+        r.depth++;
         var lameRows = [
           ['encoder_string', 0, 9, enc],
           ['info_tag_revision + vbr_method', 9, 1, 'revision ' + lame.revision + ', ' +
@@ -1396,6 +1412,7 @@
     parseFrameHeader: parseFrameHeader,
     parseSideInfo: parseSideInfo,
     parseFrame: parseFrame,
+    buildSampleSyntax: buildSampleSyntax,
     parseID3v2: parseID3v2,
     parseID3v1: parseID3v1,
     parseXing: parseXing,
