@@ -84,6 +84,7 @@
     ccst: 'Coding Constraints Box', chnl: 'Channel Layout Box', dmix: 'Downmix Instructions Box',
     vttC: 'WebVTT Configuration Box', vlab: 'WebVTT Source Label Box', 'uri ': 'URI Box',
     udta: 'User Data Box', meta: 'Metadata Box', ilst: 'Metadata Item List',
+    cmov: 'Compressed Movie Box', dcom: 'Data Compression Box', cmvd: 'Compressed Movie Data Box',
     'xml ': 'XML Container Box', bxml: 'Binary XML Container Box',
     fiin: 'FD Item Information Box', paen: 'Partition Entry Box',
     vmhd: 'Video Media Header Box', smhd: 'Sound Media Header Box',
@@ -302,6 +303,213 @@
     }
   }
 
+  /** ISO-639-2/T packed language: three 5-bit letters offset by 0x60. */
+  function packedLanguage(v) {
+    return String.fromCharCode(0x60 + ((v >> 10) & 0x1f),
+                               0x60 + ((v >> 5) & 0x1f),
+                               0x60 + (v & 0x1f));
+  }
+
+  /**
+   * A null-terminated 3GPP asset string (TS 26.244 §8.2). A leading UTF-16
+   * BOM selects UTF-16; otherwise the bytes are UTF-8.
+   */
+  function read3gppString(data, start, end) {
+    if (start >= end) return { text: '', next: end };
+    var stop = start;
+    while (stop < end && data[stop] !== 0) stop++;
+    var text = '';
+    try {
+      if (data[start] === 0xfe && data[start + 1] === 0xff) {
+        text = new TextDecoder('utf-16be').decode(data.subarray(start + 2, stop));
+      } else if (data[start] === 0xff && data[start + 1] === 0xfe) {
+        text = new TextDecoder('utf-16le').decode(data.subarray(start + 2, stop));
+      } else {
+        text = new TextDecoder('utf-8').decode(data.subarray(start, stop));
+      }
+    } catch (e) {
+      for (var i = start; i < stop; i++) text += String.fromCharCode(data[i]);
+    }
+    return { text: text.replace(/\0+$/, ''), next: Math.min(stop + 1, end) };
+  }
+
+  /**
+   * 3GPP asset metadata boxes inside `udta` (TS 26.244 §8.2): all are full
+   * boxes, most carry a packed language followed by a null-terminated string.
+   * @returns true when the box was decoded.
+   */
+  function parse3gppUdta(br, type, node, ps, pe, P) {
+    var data = br.u8;
+    if (looksLikeIlistData(br, ps, pe)) return false;
+    if (pe - ps < 4) return false;
+    var fb = readFull(br, ps, node);
+    var q = ps + 4;
+
+    if (type === 'yrrc') {
+      if (q + 2 > pe) return true;
+      var year = br.u16at(q);
+      MA.nodeField(node, 'recording_year', year, q, 2);
+      addMeta(P, 'year', String(year));
+      return true;
+    }
+    if (type === 'urat') {
+      if (q + 1 > pe) return true;
+      var star = data[q];
+      MA.nodeField(node, 'star_rating', star === 0 ? '0 (unrated)' : String(star),
+                   q, 1);
+      if (star) addMeta(P, 'rating', String(star));
+      return true;
+    }
+    if (type === 'thmb') {
+      if (q + 4 > pe) return true;
+      MA.nodeField(node, 'format', "'" + br.fourcc(q) + "'", q, 4);
+      MA.nodeField(node, 'thumbnail data', MA.formatSize(pe - q - 4), q + 4,
+                   Math.min(pe - q - 4, 32));
+      return true;
+    }
+
+    // Rating and classification put their 4-character codes before the
+    // Pad(1) + Language(15) field.
+    if (type === 'rtng') {
+      if (q + 8 > pe) return true;
+      MA.nodeField(node, 'rating_entity', "'" + br.fourcc(q) + "'", q, 4);
+      MA.nodeField(node, 'rating_criteria', "'" + br.fourcc(q + 4) + "'", q + 4, 4);
+      q += 8;
+      if (q + 2 > pe) return true;
+      MA.nodeField(node, 'language', packedLanguage(br.u16at(q)), q, 2);
+      q += 2;
+      var ratingInfo = read3gppString(data, q, pe).text;
+      MA.nodeField(node, 'rating_information', ratingInfo, q, pe - q);
+      addMeta(P, 'rating', ratingInfo);
+      return true;
+    }
+    if (type === 'clsf') {
+      if (q + 6 > pe) return true;
+      MA.nodeField(node, 'classification_entity', "'" + br.fourcc(q) + "'", q, 4);
+      MA.nodeField(node, 'classification_table', br.u16at(q + 4), q + 4, 2);
+      q += 6;
+      if (q + 2 > pe) return true;
+      MA.nodeField(node, 'language', packedLanguage(br.u16at(q)), q, 2);
+      q += 2;
+      var classInfo = read3gppString(data, q, pe).text;
+      MA.nodeField(node, 'classification_information', classInfo, q, pe - q);
+      addMeta(P, 'classification', classInfo);
+      return true;
+    }
+
+    // Every remaining box starts with Pad(1) + Language(15).
+    if (q + 2 > pe) return true;
+    var lang = packedLanguage(br.u16at(q));
+    MA.nodeField(node, 'language', lang, q, 2);
+    q += 2;
+    if (type === 'loci') {
+      var place = read3gppString(data, q, pe);
+      MA.nodeField(node, 'place_name', place.text, q, place.next - q);
+      q = place.next;
+      if (q + 13 > pe) return true;
+      MA.nodeField(node, 'role', data[q], q, 1);
+      var lon = br.u32at(q + 1), lat = br.u32at(q + 5), alt = br.u32at(q + 9);
+      function fixed16(v) { return (v > 0x7fffffff ? v - 0x100000000 : v) / 65536; }
+      MA.nodeField(node, 'longitude', fixed16(lon).toFixed(4) + '°', q + 1, 4);
+      MA.nodeField(node, 'latitude', fixed16(lat).toFixed(4) + '°', q + 5, 4);
+      MA.nodeField(node, 'altitude', fixed16(alt).toFixed(2) + ' m', q + 9, 4);
+      q += 13;
+      var body = read3gppString(data, q, pe);
+      MA.nodeField(node, 'astronomical_body', body.text, q, body.next - q);
+      var notes = read3gppString(data, body.next, pe);
+      MA.nodeField(node, 'additional_notes', notes.text, body.next, pe - body.next);
+      addMeta(P, 'location', place.text + ' (' + fixed16(lon).toFixed(4) + ', ' +
+        fixed16(lat).toFixed(4) + ')');
+      return true;
+    }
+    if (type === 'kywd') {
+      if (q + 1 > pe) return true;
+      var count = data[q++];
+      var words = [];
+      for (var i = 0; i < count && q < pe; i++) {
+        var size = data[q++];
+        var kw = read3gppString(data, q, Math.min(q + size, pe));
+        words.push(kw.text);
+        q += size;
+      }
+      MA.nodeField(node, 'keyword_count', count, ps + 6, 1);
+      if (words.length) MA.nodeField(node, 'keywords', words.join(', '), ps + 7, pe - ps - 7);
+      addMeta(P, 'keywords', words.join(', '));
+      return true;
+    }
+
+    var value = read3gppString(data, q, pe);
+    var label = { titl: 'title', dscp: 'description', cprt: 'copyright',
+                  perf: 'performer', auth: 'author', gnre: 'genre',
+                  albm: 'album', coll: 'collection' }[type] || type;
+    MA.nodeField(node, label, value.text, q, value.next - q);
+    if (type === 'albm' && value.next < pe) {
+      MA.nodeField(node, 'track_number', data[value.next], value.next, 1);
+    }
+    addMeta(P, META_KEYS[type] || label, value.text);
+    return true;
+  }
+
+  /** Decode QuickTime user-data text: UTF-16 with a BOM, otherwise UTF-8. */
+  function decodeQtText(data, start, end) {
+    if (start >= end) return '';
+    var text = '';
+    try {
+      if (data[start] === 0xfe && data[start + 1] === 0xff) {
+        text = new TextDecoder('utf-16be').decode(data.subarray(start + 2, end));
+      } else if (data[start] === 0xff && data[start + 1] === 0xfe) {
+        text = new TextDecoder('utf-16le').decode(data.subarray(start + 2, end));
+      } else {
+        text = new TextDecoder('utf-8').decode(data.subarray(start, end));
+      }
+    } catch (e) {
+      for (var i = start; i < end; i++) text += String.fromCharCode(data[i]);
+    }
+    return text.replace(/^\uFEFF/, '')
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
+  }
+
+  /**
+   * QuickTime user-data text atom (QTFF "User Data"): a 16-bit text length,
+   * the text, then the language code. International text uses a 32-bit length
+   * and a language field before the text.
+   */
+  function looksLikeIlistData(br, ps, pe) {
+    return pe - ps >= 8 && br.u32at(ps) >= 8 && br.fourcc(ps + 4) === 'data';
+  }
+
+  function parseQtUserData(br, type, node, ps, pe, P) {
+    var data = br.u8;
+    // An iTunes item wraps its value in a child `data` box — leave it to the
+    // ilst walker instead of reading the child header as text.
+    if (looksLikeIlistData(br, ps, pe)) return false;
+    if (pe - ps < 3) return false;
+
+    var text = null, langPos = -1;
+    var len16 = br.u16at(ps);
+    if (len16 > 0 && ps + 2 + len16 <= pe) {
+      text = decodeQtText(data, ps + 2, ps + 2 + len16);
+      langPos = ps + 2 + len16;
+    } else if (pe - ps >= 6) {
+      var len32 = br.u32at(ps);
+      if (len32 >= 2 && ps + 4 + len32 <= pe) {
+        MA.nodeField(node, 'language_code', br.u16at(ps + 4), ps + 4, 2);
+        text = decodeQtText(data, ps + 6, ps + 4 + len32);
+      }
+    }
+    if (!text) return false;
+
+    var key = META_KEYS[type] || type.replace(/^\u00a9/, '');
+    MA.nodeField(node, key, text, ps, Math.min(pe - ps, 64));
+    addMeta(P, key, text);
+    if (langPos >= 0 && langPos + 2 <= pe) {
+      // QuickTime user-data language is a Macintosh language code, not the
+      // packed ISO-639-2/T value used by 3GPP.
+      MA.nodeField(node, 'language_code', br.u16at(langPos), langPos, 2);
+    }
+    return true;
+  }
+
   function brandName(brand) {
     var m = {
       isom: 'ISO Base Media', iso2: 'ISO Base Media v2', iso4: 'ISO Base Media v4',
@@ -309,12 +517,31 @@
       mp42: 'MP4 v2', avc1: 'MP4 (AVC)', dash: 'DASH segment', msdh: 'DASH segment',
       cmfc: 'CMAF chunk', cmfs: 'CMAF segment', iso8: 'ISO Base Media v8',
       M4V: 'Apple M4V', M4A: 'Apple M4A', M4P: 'Apple M4P', qt: 'QuickTime',
-      '3gp4': '3GPP', '3gp5': '3GPP', '3g2a': '3GPP2', avif: 'AVIF image',
-      avis: 'AVIF sequence', heic: 'HEIF image', heix: 'HEIF image',
+      'qt  ': 'QuickTime',
+      /* 3GPP TS 26.244 §5.4 profile brands (Release 9 and later). */
+      '3gp9': '3GPP Basic profile', '3gg9': '3GPP General profile',
+      '3gs9': '3GPP Streaming-server profile', '3gr9': '3GPP Progressive-download profile',
+      '3gt9': '3GPP Media Stream Recording profile', '3gf9': '3GPP File-delivery server profile',
+      '3ge9': '3GPP Extended-presentation profile', '3gh9': '3GPP Adaptive-Streaming profile',
+      '3gm9': '3GPP Media Segment profile',
+      /* Earlier release brands. */
+      '3gp4': '3GPP Release 4', '3gp5': '3GPP Release 5', '3gp6': '3GPP Release 6',
+      '3gp7': '3GPP Release 7', '3gp8': '3GPP Release 8',
+      '3ge6': '3GPP Extended-presentation Release 6',
+      '3ge7': '3GPP Extended-presentation Release 7',
+      '3gg6': '3GPP General Release 6', '3gr6': '3GPP Progressive-download Release 6',
+      '3gs6': '3GPP Streaming-server Release 6', '3gt8': '3GPP Media Stream Recording Release 8',
+      '3g2a': '3GPP2', '3g2b': '3GPP2', '3g2c': '3GPP2',
+      avif: 'AVIF image', avis: 'AVIF sequence', heic: 'HEIF image', heix: 'HEIF image',
       hevc: 'HEIF (HEVC)', mif1: 'HEIF image', msf1: 'HEIF sequence',
       f4v: 'Flash MP4', f4a: 'Flash audio', isml: 'Smooth Streaming'
     };
     return m[brand] || brand;
+  }
+
+  /** True for the 3GPP / 3GPP2 file-format brands. */
+  function is3gpBrand(brand) {
+    return /^3g[pgehfsmtr][0-9]$/.test(brand) || /^3g2[abc]$/.test(brand);
   }
 
   /* ================================================================ main */
@@ -360,10 +587,25 @@
       result.durationSec = P.mvhd.duration / P.mvhd.timescale;
       result.extra.push({ label: 'Timescale', value: P.mvhd.timescale + ' ticks/s' });
     }
+    // Pre-ISO QuickTime movies often have no ftyp: they start directly with
+    // moov/mdat/wide. A movie header is enough to recognise that layout.
+    if (!P.brand && P.mvhd) P.brand = 'qt  ';
     if (P.brand) {
       result.brand = P.brand;
       result.brandName = brandName(P.brand);
-      result.formatName = (HEIF_BRANDS[P.brand] ? 'HEIF/HEIC image (ISO BMFF)' : 'MP4 (ISO BMFF)') + ' — ' + P.brand;
+      if (is3gpBrand(P.brand)) {
+        result.formatName = (/^3g2/.test(P.brand) ? '3GPP2 (3G2)' : '3GPP (3GP)') +
+          ' — ' + P.brand + ' (' + result.brandName + ')';
+        result.extra.push({ label: '3GPP brand', value: P.brand + ' — ' + result.brandName });
+        var relBrands = P.compatible.filter(function (b) { return is3gpBrand(b); });
+        if (relBrands.length) {
+          result.extra.push({ label: '3GPP compatible brands', value: relBrands.join(', ') });
+        }
+      } else if (P.brand === 'qt  ' || P.brand.indexOf('qt') === 0) {
+        result.formatName = 'QuickTime (MOV) — ' + brandName(P.brand);
+      } else {
+        result.formatName = (HEIF_BRANDS[P.brand] ? 'HEIF/HEIC image (ISO BMFF)' : 'MP4 (ISO BMFF)') + ' — ' + P.brand;
+      }
       if (P.compatible.length) {
         result.extra.push({ label: 'Compatible brands', value: P.compatible.join(', ') });
       }
@@ -996,14 +1238,51 @@
         }
         return true;
       }
+      // 3GPP asset metadata boxes (TS 26.244 §8.2) live inside `udta`.
+      case 'titl': case 'dscp': case 'perf': case 'auth':
+      case 'albm': case 'coll': case 'yrrc': case 'urat': case 'thmb':
+      case 'rtng': case 'clsf': case 'kywd': case 'loci': {
+        return parse3gppUdta(br, type, node, ps, pe, P);
+      }
+      // QuickTime/iTunes user-data atoms. Genre is ambiguous: 3GPP stores a
+      // language + string, QuickTime stores a 16-bit genre index.
+      case 'gnre': {
+        if (pe - ps >= 4 && parse3gppUdta(br, type, node, ps, pe, P)) return true;
+        if (pe - ps >= 2) {
+          MA.nodeField(node, 'genre_index', br.u16at(ps), ps, 2);
+          return true;
+        }
+        return false;
+      }
+      case 'trkn': case 'disk': {
+        if (looksLikeIlistData(br, ps, pe) || pe - ps < 8) return false;
+        var indexNumber = br.u16at(ps + 2), totalNumber = br.u16at(ps + 4);
+        MA.nodeField(node, type === 'trkn' ? 'track_number' : 'disk_number',
+                     indexNumber + ' of ' + totalNumber, ps + 2, 4);
+        addMeta(P, type === 'trkn' ? 'track' : 'disk',
+                indexNumber + (totalNumber ? ' of ' + totalNumber : ''));
+        return true;
+      }
+      case 'tmpo': {
+        if (looksLikeIlistData(br, ps, pe) || pe - ps < 2) return false;
+        MA.nodeField(node, 'tempo', br.u16at(ps) + ' BPM', ps, 2);
+        addMeta(P, 'tempo', String(br.u16at(ps)));
+        return true;
+      }
+      case 'cpil': case 'pgap': case 'stik': {
+        if (looksLikeIlistData(br, ps, pe) || pe - ps < 1) return false;
+        MA.nodeField(node, type === 'cpil' ? 'compilation' :
+                     type === 'pgap' ? 'gapless_playback' : 'media_type',
+                     br.u8at(ps), ps, 1);
+        return true;
+      }
       case 'cprt': {
         readFull(br, ps, node);
         var copyrightLanguage = br.u16at(ps + 4);
-        MA.nodeField(node, 'language', String.fromCharCode(
-          0x60 + ((copyrightLanguage >> 10) & 0x1f),
-          0x60 + ((copyrightLanguage >> 5) & 0x1f),
-          0x60 + (copyrightLanguage & 0x1f)), ps + 4, 2);
-        MA.nodeField(node, 'copyright', readUtf8(data, ps + 6, pe), ps + 6, pe - ps - 6);
+        MA.nodeField(node, 'language', packedLanguage(copyrightLanguage), ps + 4, 2);
+        var copyrightText = read3gppString(data, ps + 6, pe).text;
+        MA.nodeField(node, 'copyright', copyrightText, ps + 6, pe - ps - 6);
+        addMeta(P, 'copyright', copyrightText);
         return true;
       }
       case 'gmin': {
@@ -1448,6 +1727,10 @@
         return true;
       }
       case 'mdat': return true;             // payload is media data, not structure
+      case 'cmov':
+        MA.nodeNote(node, 'Compressed movie header (cmov/dcom/cmvd); the ' +
+          'compressed moov payload is shown but not decompressed.');
+        return false;
       case 'free': case 'skip': case 'wide': case 'junk': return true;
 
       // A metadata item payload (the child of an ilst key such as "©nam").
@@ -1505,7 +1788,12 @@
         return true;
       }
       case 'keys': parseKeys(br, node, ps, pe, P); return true;
-      default: return false;
+      default:
+        // QuickTime user-data atoms carry a 0xA9 lead byte (©nam, ©too …).
+        if (type.charAt(0) === '\u00a9') {
+          return parseQtUserData(br, type, node, ps, pe, P);
+        }
+        return false;
     }
   }
 
@@ -1715,6 +2003,13 @@
     else P.metaHandler = handler;          // meta box handler ('pict' for HEIF)
   }
 
+  /** Big-endian IEEE-754 double, as used by QuickTime SoundDescriptionV2. */
+  function readF64BE(data, p) {
+    if (p + 8 > data.length) return 0;
+    var dv = new DataView(data.buffer, data.byteOffset + p, 8);
+    return dv.getFloat64(0, false);
+  }
+
   function readCString(data, start, end) {
     var s = '';
     for (var i = start; i < end && i < start + 256; i++) {
@@ -1740,6 +2035,8 @@
       var segDur, mediaTime, rate;
       if (f.version === 1) {
         segDur = br.u64at(p); mediaTime = br.u64at(p + 8); rate = br.u32at(p + 16) / 65536; p += 20;
+        // media_time is signed; -1 marks an empty edit.
+        if (mediaTime > 0x7fffffffffffffff) mediaTime -= 0x10000000000000000;
       } else {
         segDur = br.u32at(p); mediaTime = br.u32at(p + 4) | 0; rate = br.u32at(p + 8) / 65536; p += 12;
       }
@@ -2222,28 +2519,41 @@
         var rate = br.u32at(p) / 65536;
         MA.nodeField(en, 'samplerate', MA.formatHz(rate), p, 4); p += 4;
 
-        // QuickTime sound descriptions (version 1/2) insert extra fields before
-        // the child boxes. In plain ISO BMFF the very next bytes are already a
-        // box header, so only take the QuickTime branch when they are not —
-        // otherwise the esds box size gets eaten as a "samplesPerPacket".
+        // QuickTime sound descriptions add version/revision/vendor (8 bytes)
+        // and, for versions 1 and 2, more fields before the child boxes. In
+        // plain ISO BMFF the very next bytes are already a child box header,
+        // so only take the QuickTime branch when they are not — otherwise an
+        // esds box size would be eaten as a version field.
         var nextSize = br.u32at(p);
         var nextType = br.fourcc(p + 4);
         var looksLikeBox = nextSize >= 8 && p + nextSize <= entryEnd &&
                            /^[\x20-\x7e]{4}$/.test(nextType);
-        if (entryType === 'mp4a' && !looksLikeBox && p + 16 <= entryEnd) {
+        if (!looksLikeBox && p + 8 <= entryEnd) {
           var qtVersion = br.u16at(p);
-          if (qtVersion === 1) {
-            MA.nodeField(en, 'samplesPerPacket', br.u32at(p + 4), p + 4, 4);
-            MA.nodeField(en, 'bytesPerPacket', br.u32at(p + 8), p + 8, 4);
-            MA.nodeField(en, 'bytesPerFrame', br.u32at(p + 12), p + 12, 4);
-            MA.nodeField(en, 'bytesPerSample', br.u32at(p + 16), p + 16, 4);
-            p += 20;
-          } else if (qtVersion === 2) {
-            MA.nodeField(en, 'version', 2, p, 2);
-            MA.nodeField(en, 'sizeOfStructOnly', br.u32at(p + 4), p + 4, 4);
-            MA.nodeField(en, 'audioSampleRate', br.u64at(p + 8) / 65536, p + 8, 8);
-            p += 36;
-            if (p + 20 <= entryEnd) p += 20;      // channel layout / reserved tail
+          if (qtVersion === 0 || qtVersion === 1 || qtVersion === 2) {
+            MA.nodeField(en, 'version', qtVersion, p, 2);
+            MA.nodeField(en, 'revision_level', br.u16at(p + 2), p + 2, 2);
+            MA.nodeField(en, 'vendor', '0x' +
+              MA.pad(br.u32at(p + 4).toString(16), 8, '0'), p + 4, 4);
+            p += 8;
+            if (qtVersion === 1 && p + 16 <= entryEnd) {
+              MA.nodeField(en, 'samplesPerPacket', br.u32at(p), p, 4);
+              MA.nodeField(en, 'bytesPerPacket', br.u32at(p + 4), p + 4, 4);
+              MA.nodeField(en, 'bytesPerFrame', br.u32at(p + 8), p + 8, 4);
+              MA.nodeField(en, 'bytesPerSample', br.u32at(p + 12), p + 12, 4);
+              p += 16;
+            } else if (qtVersion === 2 && p + 48 <= entryEnd) {
+              MA.nodeField(en, 'sizeOfStructOnly', br.u32at(p + 12), p + 12, 4);
+              MA.nodeField(en, 'audioSampleRate',
+                readF64BE(data, p + 16).toFixed(3) + ' Hz', p + 16, 8);
+              MA.nodeField(en, 'numAudioChannels', br.u32at(p + 24), p + 24, 4);
+              MA.nodeField(en, 'constBitsPerChannel', br.u32at(p + 32), p + 32, 4);
+              MA.nodeField(en, 'formatSpecificFlags', '0x' +
+                MA.pad(br.u32at(p + 36).toString(16), 8, '0'), p + 36, 4);
+              MA.nodeField(en, 'constBytesPerAudioPacket', br.u32at(p + 40), p + 40, 4);
+              MA.nodeField(en, 'constLPCMFramesPerAudioPacket', br.u32at(p + 44), p + 44, 4);
+              p += 48;
+            }
           }
         }
         if (tk) {
