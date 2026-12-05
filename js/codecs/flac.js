@@ -593,6 +593,7 @@
     var b0 = BitReader.prototype.u.call(r, 8);
     var n, v;
     if (b0 < 0x80) return b0;
+    if (b0 === 0xff) return -1;                     /* RFC 9639 §9.1.6 forbids 0xFF */
     if (b0 >= 0xfe) { n = 6; v = b0 & 0x01; }
     else if (b0 >= 0xfc) { n = 5; v = b0 & 0x03; }
     else if (b0 >= 0xf8) { n = 4; v = b0 & 0x07; }
@@ -713,7 +714,7 @@
       info.sampleRate = sampleRate;
       info.channels = chAssign <= 7 ? chAssign + 1 : (chAssign <= 10 ? 2 : 0);
       info.bitsPerSample = SAMPLE_SIZE_VALUES[ssCode] || 0;
-      info.headerLength = r.bytePos();
+      info.headerLength = r.bytePos() - off;   /* relative, not a file offset */
 
       out.blockSize = blockSize;
       out.sampleRate = sampleRate;
@@ -805,6 +806,9 @@
         info.order = lpcOrder;
         r.group('// LPC, order ' + lpcOrder + ': ' + lpcOrder + ' warm-up samples of ' +
           (effBps || 'bps') + ' bits');
+        /* The warm-up samples precede the coefficients; skipping them is what
+         * keeps qlp_precision_in_bits_minus1 aligned with the bitstream. */
+        if (effBps > 0) r.skip(lpcOrder * effBps);
         var precisionMinus1 = r.u('qlp_precision_in_bits_minus1', 4,
           '15 is invalid; precision = this + 1');
         info.qlpPrecision = precisionMinus1 === 15 ? 0 : precisionMinus1 + 1;
@@ -848,13 +852,14 @@
    * @param {object} ctx  { streamInfo, sampleRate, channels, bitsPerSample }
    * @returns {{tables, info}}
    */
-  function parseFrame(data, off, end, ctx) {
+  function parseFrame(data, off, end, ctx, base) {
     ctx = ctx || {};
+    base = base || 0;
     end = end == null ? data.length : Math.min(end, data.length);
     var si = ctx.streamInfo || {};
-    var tables = [], info = { offset: off, size: end - off };
+    var tables = [], info = { offset: base + off, size: end - off };
 
-    var fh = parseFrameHeader(data, off, 0);
+    var fh = parseFrameHeader(data, off, base);
     if (fh.table) tables.push(fh.table);
     info.header = fh.info;
     if (fh.error) {
@@ -877,13 +882,20 @@
         bitsPerSample: fh.info.bitsPerSample || si.bitsPerSample || 0,
         blockSize: info.blockSize
       };
-      var sf = parseSubframeHeader(data, subOff, end, 0, frameProbe);
+      var sf = parseSubframeHeader(data, subOff, end, base, frameProbe);
       if (sf.table) tables.push(sf.table);
       info.firstSubframe = sf.info;
     }
     info.decoded = 'frame header + first subframe header';
     info.notDecoded = 'subframes 2..N and all residual coding';
     return { tables: tables, info: info };
+  }
+
+  /** Lazy recipe entry point for a single FLAC frame. */
+  function buildSampleSyntax(payload, spec) {
+    spec = spec || {};
+    var res = parseFrame(payload, 0, payload.length, spec.ctx, spec.base || 0);
+    return res.tables;
   }
 
   /* ======================================================================
@@ -1137,6 +1149,7 @@
     parsePicture: parsePicture,
     parseFrameHeader: parseFrameHeader,
     parseFrame: parseFrame,
+    buildSampleSyntax: buildSampleSyntax,
     analyzeStream: analyzeStream
   });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
