@@ -53,7 +53,7 @@
     return id;
   }
 
-  /* --- global --- */
+  /* --- global (EBML header, RFC 8794 §11) --- */
   var ID_EBML = def(0x1A45DFA3, 'EBML', 'm');
   def(0x4286, 'EBMLVersion', 'u', ID_EBML);
   def(0x42F7, 'EBMLReadVersion', 'u', ID_EBML);
@@ -74,13 +74,17 @@
   def(0x53AC, 'SeekPosition', 'u', 0x4DBB);
 
   var ID_INFO = def(0x1549A966, 'Info', 'm', ID_SEGMENT);
-  def(0x73A4, 'SegmentUID', 'b', ID_INFO);
+  def(0x73A4, 'SegmentUUID', 'b', ID_INFO);          // formerly SegmentUID
   def(0x7384, 'SegmentFilename', '8', ID_INFO);
-  def(0x3CB923, 'PrevUID', 'b', ID_INFO);
+  def(0x3CB923, 'PrevUUID', 'b', ID_INFO);           // formerly PrevUID
   def(0x3C83AB, 'PrevFilename', '8', ID_INFO);
-  def(0x3EB923, 'NextUID', 'b', ID_INFO);
+  def(0x3EB923, 'NextUUID', 'b', ID_INFO);           // formerly NextUID
   def(0x3E83BB, 'NextFilename', '8', ID_INFO);
   def(0x4444, 'SegmentFamily', 'b', ID_INFO);
+  def(0x6924, 'ChapterTranslate', 'm', ID_INFO);
+  def(0x69A5, 'ChapterTranslateID', 'b', 0x6924);
+  def(0x69BF, 'ChapterTranslateCodec', 'u', 0x6924);
+  def(0x69FC, 'ChapterTranslateEditionUID', 'u', 0x6924);
   def(0x2AD7B1, 'TimestampScale', 'u', ID_INFO);      // a.k.a. TimecodeScale
   def(0x4489, 'Duration', 'f', ID_INFO);
   def(0x4461, 'DateUTC', 'i', ID_INFO);
@@ -96,34 +100,58 @@
   def(0xB9, 'FlagEnabled', 'u', ID_TRACKENTRY);
   def(0x88, 'FlagDefault', 'u', ID_TRACKENTRY);
   def(0x55AA, 'FlagForced', 'u', ID_TRACKENTRY);
+  def(0x55AB, 'FlagHearingImpaired', 'u', ID_TRACKENTRY);
+  def(0x55AC, 'FlagVisualImpaired', 'u', ID_TRACKENTRY);
+  def(0x55AD, 'FlagTextDescriptions', 'u', ID_TRACKENTRY);
+  def(0x55AE, 'FlagOriginal', 'u', ID_TRACKENTRY);
+  def(0x55AF, 'FlagCommentary', 'u', ID_TRACKENTRY);
   def(0x9C, 'FlagLacing', 'u', ID_TRACKENTRY);
-  def(0x6DE7, 'MinCache', 'u', ID_TRACKENTRY);
-  def(0x6DF8, 'MaxCache', 'u', ID_TRACKENTRY);
+  def(0x6DE7, 'MinCache', 'u', ID_TRACKENTRY);        // deprecated
+  def(0x6DF8, 'MaxCache', 'u', ID_TRACKENTRY);        // deprecated
   def(0x23E383, 'DefaultDuration', 'u', ID_TRACKENTRY);
   def(0x234E7A, 'DefaultDecodedFieldDuration', 'u', ID_TRACKENTRY);
-  def(0x23314F, 'TrackTimestampScale', 'f', ID_TRACKENTRY);
-  def(0x537F, 'TrackOffset', 'i', ID_TRACKENTRY);
+  def(0x23314F, 'TrackTimestampScale', 'f', ID_TRACKENTRY);   // deprecated
+  def(0x537F, 'TrackOffset', 'i', ID_TRACKENTRY);     // deprecated
   def(0x55EE, 'MaxBlockAdditionID', 'u', ID_TRACKENTRY);
+  def(0x41E4, 'BlockAdditionMapping', 'm', ID_TRACKENTRY);
+  def(0x41F0, 'BlockAddIDValue', 'u', 0x41E4);
+  def(0x41A4, 'BlockAddIDName', 's', 0x41E4);
+  def(0x41E7, 'BlockAddIDType', 'u', 0x41E4);
+  def(0x41ED, 'BlockAddIDExtraData', 'b', 0x41E4);
   def(0x536E, 'Name', '8', ID_TRACKENTRY);
   def(0x22B59C, 'Language', 's', ID_TRACKENTRY);
-  def(0x22B59D, 'LanguageIETF', 's', ID_TRACKENTRY);
+  def(0x22B59D, 'LanguageBCP47', 's', ID_TRACKENTRY); // formerly LanguageIETF
   def(0x86, 'CodecID', 's', ID_TRACKENTRY);
   def(0x63A2, 'CodecPrivate', 'b', ID_TRACKENTRY);
   def(0x258688, 'CodecName', '8', ID_TRACKENTRY);
-  def(0x7446, 'AttachmentLink', 'u', ID_TRACKENTRY);
-  def(0x3A9697, 'CodecSettings', '8', ID_TRACKENTRY);
-  def(0x3B4040, 'CodecInfoURL', 's', ID_TRACKENTRY);
-  def(0x26B240, 'CodecDownloadURL', 's', ID_TRACKENTRY);
-  def(0xAA, 'CodecDecodeAll', 'u', ID_TRACKENTRY);
-  def(0x6FAB, 'TrackOverlay', 'u', ID_TRACKENTRY);
+  def(0x7446, 'AttachmentLink', 'u', ID_TRACKENTRY);  // deprecated
+  def(0x3A9697, 'CodecSettings', '8', ID_TRACKENTRY); // deprecated
+  def(0x3B4040, 'CodecInfoURL', 's', ID_TRACKENTRY);  // deprecated
+  def(0x26B240, 'CodecDownloadURL', 's', ID_TRACKENTRY); // deprecated
+  def(0xAA, 'CodecDecodeAll', 'u', ID_TRACKENTRY);    // deprecated
+  def(0x6FAB, 'TrackOverlay', 'u', ID_TRACKENTRY);    // deprecated
   def(0x56AA, 'CodecDelay', 'u', ID_TRACKENTRY);
   def(0x56BB, 'SeekPreRoll', 'u', ID_TRACKENTRY);
+  def(0x6624, 'TrackTranslate', 'm', ID_TRACKENTRY);
+  def(0x66A5, 'TrackTranslateTrackID', 'b', 0x6624);
+  def(0x66BF, 'TrackTranslateCodec', 'u', 0x6624);
+  def(0x66FC, 'TrackTranslateEditionUID', 'u', 0x6624);
+  /* deprecated trick-track / reference elements (Matroska v1–v3) */
+  def(0xC0, 'TrickTrackUID', 'u', ID_TRACKENTRY);
+  def(0xC1, 'TrickTrackSegmentUID', 'b', ID_TRACKENTRY);
+  def(0xC4, 'TrickMasterTrackSegmentUID', 'b', ID_TRACKENTRY);
+  def(0xC6, 'TrickTrackFlag', 'u', ID_TRACKENTRY);
+  def(0xC7, 'TrickMasterTrackUID', 'u', ID_TRACKENTRY);
+  def(0xC8, 'ReferenceFrame', 'u', ID_TRACKENTRY);
+  def(0xC9, 'ReferenceOffset', 'u', ID_TRACKENTRY);
+  def(0xCA, 'ReferenceTimestamp', 'u', ID_TRACKENTRY);
 
   def(0xE0, 'Video', 'm', ID_TRACKENTRY);
   def(0x9A, 'FlagInterlaced', 'u', 0xE0);
   def(0x9D, 'FieldOrder', 'u', 0xE0);
   def(0x53B8, 'StereoMode', 'u', 0xE0);
   def(0x53C0, 'AlphaMode', 'u', 0xE0);
+  def(0x53B9, 'OldStereoMode', 'u', 0xE0);           // deprecated
   def(0xB0, 'PixelWidth', 'u', 0xE0);
   def(0xBA, 'PixelHeight', 'u', 0xE0);
   def(0x54AA, 'PixelCropBottom', 'u', 0xE0);
@@ -133,10 +161,10 @@
   def(0x54B0, 'DisplayWidth', 'u', 0xE0);
   def(0x54BA, 'DisplayHeight', 'u', 0xE0);
   def(0x54B2, 'DisplayUnit', 'u', 0xE0);
-  def(0x54B4, 'AspectRatioType', 'u', 0xE0);
-  def(0x2EB524, 'ColourSpace', 'b', 0xE0);
-  def(0x2FB523, 'GammaValue', 'f', 0xE0);
-  def(0x2383E3, 'FrameRate', 'f', 0xE0);
+  def(0x54B3, 'AspectRatioType', 'u', 0xE0);         // 0x54B4 was a typo
+  def(0x2EB524, 'UncompressedFourCC', 'b', 0xE0);    // formerly ColourSpace
+  def(0x2FB523, 'GammaValue', 'f', 0xE0);            // deprecated
+  def(0x2383E3, 'FrameRate', 'f', 0xE0);             // deprecated
   def(0x55B0, 'Colour', 'm', 0xE0);
   def(0x55B1, 'MatrixCoefficients', 'u', 0x55B0);
   def(0x55B2, 'BitsPerChannel', 'u', 0x55B0);
@@ -160,15 +188,30 @@
   def(0x55D6, 'PrimaryBChromaticityY', 'f', 0x55D0);
   def(0x55D7, 'WhitePointChromaticityX', 'f', 0x55D0);
   def(0x55D8, 'WhitePointChromaticityY', 'f', 0x55D0);
-  def(0x55DA, 'LuminanceMax', 'f', 0x55D0);
-  def(0x55DB, 'LuminanceMin', 'f', 0x55D0);
+  def(0x55D9, 'LuminanceMax', 'f', 0x55D0);          // 0x55D9, not 0x55DA
+  def(0x55DA, 'LuminanceMin', 'f', 0x55D0);          // 0x55DA, not 0x55DB
+  def(0x7670, 'Projection', 'm', 0xE0);
+  def(0x7671, 'ProjectionType', 'u', 0x7670);
+  def(0x7672, 'ProjectionPrivate', 'b', 0x7670);
+  def(0x7673, 'ProjectionPoseYaw', 'f', 0x7670);
+  def(0x7674, 'ProjectionPosePitch', 'f', 0x7670);
+  def(0x7675, 'ProjectionPoseRoll', 'f', 0x7670);
 
   def(0xE1, 'Audio', 'm', ID_TRACKENTRY);
   def(0xB5, 'SamplingFrequency', 'f', 0xE1);
   def(0x78B5, 'OutputSamplingFrequency', 'f', 0xE1);
   def(0x9F, 'Channels', 'u', 0xE1);
-  def(0x7D7B, 'ChannelPositions', 'b', 0xE1);
+  def(0x7D7B, 'ChannelPositions', 'b', 0xE1);        // deprecated
   def(0x6264, 'BitDepth', 'u', 0xE1);
+  def(0x52F1, 'Emphasis', 'u', 0xE1);
+
+  def(0xE2, 'TrackOperation', 'm', ID_TRACKENTRY);
+  def(0xE3, 'TrackCombinePlanes', 'm', 0xE2);
+  def(0xE4, 'TrackPlane', 'm', 0xE3);
+  def(0xE5, 'TrackPlaneUID', 'u', 0xE4);
+  def(0xE6, 'TrackPlaneType', 'u', 0xE4);
+  def(0xE9, 'TrackJoinBlocks', 'm', 0xE2);
+  def(0xED, 'TrackJoinUID', 'u', 0xE9);
 
   def(0x6D80, 'ContentEncodings', 'm', ID_TRACKENTRY);
   def(0x6240, 'ContentEncoding', 'm', 0x6D80);
@@ -179,20 +222,31 @@
   def(0x4254, 'ContentCompAlgo', 'u', 0x5034);
   def(0x4255, 'ContentCompSettings', 'b', 0x5034);
   def(0x5035, 'ContentEncryption', 'm', 0x6240);
+  def(0x47E1, 'ContentEncAlgo', 'u', 0x5035);
+  def(0x47E2, 'ContentEncKeyID', 'b', 0x5035);
+  def(0x47E3, 'ContentSignature', 'b', 0x5035);
+  def(0x47E4, 'ContentSigKeyID', 'b', 0x5035);
+  def(0x47E5, 'ContentSigAlgo', 'u', 0x5035);
+  def(0x47E6, 'ContentSigHashAlgo', 'u', 0x5035);
+  def(0x47E7, 'ContentEncAESSettings', 'm', 0x5035);
+  def(0x47E8, 'AESSettingsCipherMode', 'u', 0x47E7);
 
   var ID_CLUSTER = def(0x1F43B675, 'Cluster', 'm', ID_SEGMENT);
   var ID_CLUSTER_TS = def(0xE7, 'Timestamp', 'u', ID_CLUSTER);   // a.k.a. Timecode
-  def(0x5854, 'SilentTracks', 'm', ID_CLUSTER);
-  def(0x58D7, 'ClusterPosition', 'u', ID_CLUSTER);
+  def(0xA7, 'Position', 'u', ID_CLUSTER);            // a.k.a. ClusterPosition
+  def(0x5854, 'SilentTracks', 'm', ID_CLUSTER);      // deprecated
+  def(0x58D7, 'SilentTrackNumber', 'u', 0x5854);     // deprecated
   def(0xAB, 'PrevSize', 'u', ID_CLUSTER);
   var ID_SIMPLEBLOCK = def(0xA3, 'SimpleBlock', 'b', ID_CLUSTER);
   var ID_BLOCKGROUP = def(0xA0, 'BlockGroup', 'm', ID_CLUSTER);
   var ID_BLOCK = def(0xA1, 'Block', 'b', ID_BLOCKGROUP);
+  def(0xA2, 'BlockVirtual', 'b', ID_BLOCKGROUP);     // deprecated
   def(0x9B, 'BlockDuration', 'u', ID_BLOCKGROUP);
   def(0xFA, 'ReferencePriority', 'u', ID_BLOCKGROUP);
   def(0xFB, 'ReferenceBlock', 'i', ID_BLOCKGROUP);
-  def(0xFD, 'ReferenceVirtual', 'i', ID_BLOCKGROUP);
+  def(0xFD, 'ReferenceVirtual', 'i', ID_BLOCKGROUP); // deprecated
   def(0xA4, 'CodecState', 'b', ID_BLOCKGROUP);
+  def(0x75A2, 'DiscardPadding', 'i', ID_BLOCKGROUP);
   def(0x75A1, 'BlockAdditions', 'm', ID_BLOCKGROUP);
   def(0xA6, 'BlockMore', 'm', 0x75A1);
   def(0xEE, 'BlockAddID', 'u', 0xA6);
@@ -204,7 +258,7 @@
   def(0xCB, 'BlockAdditionID', 'u', 0xE8);
   def(0xCE, 'Delay', 'u', 0xE8);
   def(0xCF, 'SliceDuration', 'u', 0xE8);
-  def(0xA7, 'EncryptedBlock', 'b', ID_CLUSTER);
+  def(0xAF, 'EncryptedBlock', 'b', ID_CLUSTER);      // 0xAF, not 0xA7
 
   var ID_CUES = def(0x1C53BB6B, 'Cues', 'm', ID_SEGMENT);
   def(0xBB, 'CuePoint', 'm', ID_CUES);
@@ -217,15 +271,21 @@
   def(0x5378, 'CueBlockNumber', 'u', 0xB7);
   def(0xEA, 'CueCodecState', 'u', 0xB7);
   def(0xDB, 'CueReference', 'm', 0xB7);
+  def(0x96, 'CueRefTime', 'u', 0xDB);
+  def(0x97, 'CueRefCluster', 'u', 0xDB);
+  def(0x535F, 'CueRefNumber', 'u', 0xDB);
+  def(0xEB, 'CueRefCodecState', 'u', 0xDB);
 
   var ID_ATTACHMENTS = def(0x1941A469, 'Attachments', 'm', ID_SEGMENT);
   def(0x61A7, 'AttachedFile', 'm', ID_ATTACHMENTS);
   def(0x467E, 'FileDescription', '8', 0x61A7);
   def(0x466E, 'FileName', '8', 0x61A7);
-  def(0x4660, 'FileMimeType', 's', 0x61A7);
+  def(0x4660, 'FileMediaType', 's', 0x61A7);         // formerly FileMimeType
   def(0x465C, 'FileData', 'b', 0x61A7);
   def(0x46AE, 'FileUID', 'u', 0x61A7);
-  def(0x46A3, 'FileReferral', 'b', 0x61A7);
+  def(0x4675, 'FileReferral', 'b', 0x61A7);          // 0x4675, not 0x46A3
+  def(0x4661, 'FileUsedStartTime', 'u', 0x61A7);
+  def(0x4662, 'FileUsedEndTime', 'u', 0x61A7);
 
   var ID_CHAPTERS = def(0x1043A770, 'Chapters', 'm', ID_SEGMENT);
   def(0x45B9, 'EditionEntry', 'm', ID_CHAPTERS);
@@ -233,6 +293,9 @@
   def(0x45BD, 'EditionFlagHidden', 'u', 0x45B9);
   def(0x45DB, 'EditionFlagDefault', 'u', 0x45B9);
   def(0x45DD, 'EditionFlagOrdered', 'u', 0x45B9);
+  def(0x4520, 'EditionDisplay', 'm', 0x45B9);
+  def(0x4521, 'EditionString', '8', 0x4520);
+  def(0x45E4, 'EditionLanguageIETF', 's', 0x4520);
   def(0xB6, 'ChapterAtom', 'm', 0x45B9);
   def(0x73C4, 'ChapterUID', 'u', 0xB6);
   def(0x5654, 'ChapterStringUID', '8', 0xB6);
@@ -240,12 +303,23 @@
   def(0x92, 'ChapterTimeEnd', 'u', 0xB6);
   def(0x98, 'ChapterFlagHidden', 'u', 0xB6);
   def(0x4598, 'ChapterFlagEnabled', 'u', 0xB6);
+  def(0x6E67, 'ChapterSegmentUUID', 'b', 0xB6);
+  def(0x4588, 'ChapterSkipType', 'u', 0xB6);
+  def(0x6EBC, 'ChapterSegmentEditionUID', 'u', 0xB6);
+  def(0x63C3, 'ChapterPhysicalEquiv', 'u', 0xB6);
   def(0x8F, 'ChapterTrack', 'm', 0xB6);
+  def(0x89, 'ChapterTrackUID', 'u', 0x8F);
   def(0x80, 'ChapterDisplay', 'm', 0xB6);
   def(0x85, 'ChapString', '8', 0x80);
   def(0x437C, 'ChapLanguage', 's', 0x80);
-  def(0x437E, 'ChapLanguageIETF', 's', 0x80);
-  def(0x437D, 'ChapCountry', 's', 0x80);
+  def(0x437D, 'ChapLanguageBCP47', 's', 0x80);       // formerly ChapLanguageIETF
+  def(0x437E, 'ChapCountry', 's', 0x80);
+  def(0x6944, 'ChapProcess', 'm', 0xB6);
+  def(0x6955, 'ChapProcessCodecID', 'u', 0x6944);
+  def(0x450D, 'ChapProcessPrivate', 'b', 0x6944);
+  def(0x6911, 'ChapProcessCommand', 'm', 0x6944);
+  def(0x6922, 'ChapProcessTime', 'u', 0x6911);
+  def(0x6933, 'ChapProcessData', 'b', 0x6911);
 
   var ID_TAGS = def(0x1254C367, 'Tags', 'm', ID_SEGMENT);
   def(0x7373, 'Tag', 'm', ID_TAGS);
@@ -256,10 +330,13 @@
   def(0x63C9, 'TagEditionUID', 'u', 0x63C0);
   def(0x63C4, 'TagChapterUID', 'u', 0x63C0);
   def(0x63C6, 'TagAttachmentUID', 'u', 0x63C0);
+  def(0x63C7, 'TagBlockAddIDValue', 'u', 0x63C0);
   def(0x67C8, 'SimpleTag', 'm', 0x7373);
   def(0x45A3, 'TagName', '8', 0x67C8);
   def(0x447A, 'TagLanguage', 's', 0x67C8);
+  def(0x447B, 'TagLanguageBCP47', 's', 0x67C8);
   def(0x4484, 'TagDefault', 'u', 0x67C8);
+  def(0x44B4, 'TagDefaultBogus', 'u', 0x67C8);       // deprecated
   def(0x4487, 'TagString', '8', 0x67C8);
   def(0x4485, 'TagBinary', 'b', 0x67C8);
 
@@ -506,6 +583,21 @@
     for (var i = 0; i < n; i++) out += (data[s + i] < 16 ? '0' : '') + data[s + i].toString(16).toUpperCase();
     if (e - s > 16) out += '…';
     return out;
+  }
+
+  /**
+   * Recursively list the scalar children of a master into the structure tree.
+   * Used for the niche master groups that have no dedicated reader, so every
+   * element the spec defines still appears (with its value) in the tree.
+   */
+  function attachScalarChildren(data, el, parentId, node, depth) {
+    if (depth > 4) return;
+    eachChild(data, el, parentId, function (child) {
+      var cn = scalarNode(data, child);
+      node.children.push(cn);
+      var cat = ELS[child.id];
+      if (cat && cat.type === 'm') attachScalarChildren(data, child, child.id, cn, depth + 1);
+    });
   }
 
   function note(st, text) {
@@ -1093,7 +1185,24 @@
           case 0x56AA: tk.codecDelay = elementValue(data, child, 'u'); break;
           case 0x56BB: tk.seekPreRoll = elementValue(data, child, 'u'); break;
           case 0x537F: tk.trackOffset = elementValue(data, child, 'i'); break;
-          case 0x6D80: tk.contentEncodings = 1; break;
+          case 0x55AB: tk.hearingImpaired = elementValue(data, child, 'u'); break;
+          case 0x55AC: tk.visualImpaired = elementValue(data, child, 'u'); break;
+          case 0x55AD: tk.textDescriptions = elementValue(data, child, 'u'); break;
+          case 0x55AE: tk.original = elementValue(data, child, 'u'); break;
+          case 0x55AF: tk.commentary = elementValue(data, child, 'u'); break;
+          case 0x6D80:
+            tk.contentEncodings = 1;
+            attachScalarChildren(data, child, 0x6D80, cn, 0);
+            break;
+          case 0x41E4:
+            tk.blockAdditionMappings = (tk.blockAdditionMappings || 0) + 1;
+            attachScalarChildren(data, child, 0x41E4, cn, 0);
+            break;
+          case 0x6624:
+            tk.trackTranslates = (tk.trackTranslates || 0) + 1;
+            attachScalarChildren(data, child, 0x6624, cn, 0);
+            break;
+          case 0xE2: attachScalarChildren(data, child, 0xE2, cn, 0); break;
           case 0xE0: parseVideo(data, child, tk, cn); break;
           case 0xE1: parseAudio(data, child, tk, cn); break;
           case 0x63A2: {
@@ -1160,7 +1269,10 @@
           tk.crop[{ 0x54AA: 'bottom', 0x54BB: 'top', 0x54CC: 'left', 0x54DD: 'right' }[child.id]] =
             elementValue(data, child, 'u');
           break;
+        case 0x53B9: tk.oldStereoMode = elementValue(data, child, 'u'); break;
+        case 0x54B3: tk.aspectRatioType = elementValue(data, child, 'u'); break;
         case 0x55B0: parseColour(data, child, tk, cn); break;
+        case 0x7670: attachScalarChildren(data, child, 0x7670, cn, 0); break;
       }
     });
   }
@@ -1185,6 +1297,7 @@
         case 0x78B5: tk.outputSampleRate = elementValue(data, child, 'f'); break;
         case 0x9F: tk.channels = elementValue(data, child, 'u'); break;
         case 0x6264: tk.bitDepth = elementValue(data, child, 'u'); break;
+        case 0x52F1: tk.emphasis = elementValue(data, child, 'u'); break;
       }
     });
   }
@@ -1259,7 +1372,8 @@
   }
 
   /** Emit the frames for one (Simple)Block element. */
-  function emitBlock(data, el, isSimple, blockDurationNs, clusterTc, st, cn, blocksSeen) {
+  function emitBlock(data, el, isSimple, blockDurationNs, clusterTc, st, cn, blocksSeen,
+                     blockKey, discardNs, addCount) {
     var p = el.dataStart, end = el.dataEnd;
     if (p + 4 > end) return;
     var tv = readVint(data, p, end, false);
@@ -1271,7 +1385,11 @@
     if (rel > 0x7fff) rel -= 0x10000;
     var flags = data[q + 2];
     var lacing = (flags >> 1) & 3;
-    var key = (flags & 0x80) !== 0;
+    // SimpleBlock carries the keyframe flag in bit 7; a BlockGroup Block has
+    // no such flag — it is a keyframe when no ReferenceBlock is present.
+    var key = isSimple ? ((flags & 0x80) !== 0) : (blockKey !== false);
+    var invisible = (flags & 0x08) !== 0;
+    var discardable = (flags & 0x01) !== 0;
     var bodyStart = q + 3;
 
     var tk = st.byNumber[trackNum];
@@ -1338,6 +1456,14 @@
         }
       };
       if (laceNs > 0) f.durationSec = laceNs / 1e9;
+      // Block flags / BlockGroup extras, shown by the raw sample table.
+      if (invisible || discardable || (discardNs || 0) !== 0 || (addCount || 0) > 0) {
+        f.detail = { lacing: lacing || 'none' };
+        if (invisible) f.detail.invisible = 'yes';
+        if (discardable) f.detail.discardable = 'yes';
+        if (discardNs) f.detail.discardPadding = discardNs + ' ns';
+        if (addCount) f.detail.blockAdditions = addCount;
+      }
       st.frames.push(f);
       tk.frameCount++;
       tk.bytes += lc.size;
@@ -1384,16 +1510,20 @@
           blocks++;
           emitBlock(data, child, true, 0, clusterTc, st, node, blocks);
         } else if (child.id === ID_BLOCKGROUP) {
-          var blockEl = null, durNs = 0;
+          var blockEl = null, durNs = 0, hasRef = false, discardNs = 0, addCount = 0;
           eachChild(data, child, ID_BLOCKGROUP, function (g) {
             if (g.id === ID_BLOCK) blockEl = g;
             else if (g.id === 0x9B) durNs = readUInt(data, g.dataStart, g.dataEnd) * st.timecodeScale;
+            else if (g.id === 0xFB) hasRef = true;                       // ReferenceBlock
+            else if (g.id === 0x75A2) discardNs = readSInt(data, g.dataStart, g.dataEnd);
+            else if (g.id === 0xA6) addCount++;                          // BlockMore
           });
           if (blockEl) {
             blocks++;
-            emitBlock(data, blockEl, false, durNs, clusterTc, st, node, blocks);
+            emitBlock(data, blockEl, false, durNs, clusterTc, st, node, blocks,
+              !hasRef, discardNs, addCount);
           }
-        } else if (child.id === 0x58D7 || child.id === 0xAB) {
+        } else if (child.id === 0xA7 || child.id === 0xAB) {
           if (node) nodeField(node, ELS[child.id] ? ELS[child.id].name : 'Position',
             readUInt(data, child.dataStart, child.dataEnd), child.dataStart, child.size);
         } else if (child.id === ID_VOID || child.id === ID_CRC32) {
@@ -1436,6 +1566,13 @@
           case 0x4D80: st.muxingApp = elementValue(data, child, '8'); break;
           case 0x5741: st.writingApp = elementValue(data, child, '8'); break;
           case 0x73A4: st.segmentUID = hexBytes(data, child.dataStart, child.dataEnd); break;
+          case 0x4444: st.segmentFamily = hexBytes(data, child.dataStart, child.dataEnd); break;
+          case 0x6924: attachScalarChildren(data, child, 0x6924, cn, 0); break;
+          default: {
+            var cat = ELS[child.id];
+            if (cat && cat.type === 'm') attachScalarChildren(data, child, child.id, cn, 0);
+            break;
+          }
         }
       } catch (e) { nodeNote(cn, 'Decode error: ' + msg(e)); }
     });
@@ -1579,12 +1716,21 @@
           if (c.id === 0x91) startNs = readUInt(data, c.dataStart, c.dataEnd);
           else if (c.id === 0x92) endNs = readUInt(data, c.dataStart, c.dataEnd);
           else if (c.id === 0x80) {
+            var dn = scalarNode(data, c);
+            cn.children.push(dn);
             eachChild(data, c, 0x80, function (d) {
               if (d.id === 0x85) title = elementValue(data, d, '8');
               if (d.id === 0x437C) nodeField(cn, 'Language', elementValue(data, d, 's'), d.dataStart, d.size);
+              dn.children.push(scalarNode(data, d));
             });
           }
           else if (c.id === 0xB6) atom(c, cn);
+          else {
+            var sc = scalarNode(data, c);
+            cn.children.push(sc);
+            var cat = ELS[c.id];
+            if (cat && cat.type === 'm') attachScalarChildren(data, c, c.id, sc, 0);
+          }
         });
         nodeField(cn, 'Title', title || '(untitled)', a.start, 0);
         if (startNs != null) nodeField(cn, 'Start', (startNs / 1e9).toFixed(3) + ' s', a.start, 0);
@@ -1595,7 +1741,18 @@
       });
     }
     eachChild(data, el, ID_CHAPTERS, function (ed) {
-      if (ed.id === 0x45B9) atom(ed, node);
+      if (ed.id !== 0x45B9) return;
+      var en = makeNode('element', 'EditionEntry', 'Edition', ed.start, ed.headerLen + ed.size);
+      eachChild(data, ed, 0x45B9, function (c) {
+        if (c.id === 0xB6) atom(ed, en);
+        else {
+          var sc = scalarNode(data, c);
+          en.children.push(sc);
+          var cat = ELS[c.id];
+          if (cat && cat.type === 'm') attachScalarChildren(data, c, c.id, sc, 0);
+        }
+      });
+      node.children.push(en);
     });
     nodeField(node, 'Atoms', count, el.dataStart, 0);
     return node;
@@ -1610,10 +1767,13 @@
       var name = '', mime = '', size = 0, desc = '';
       eachChild(data, f, 0x61A7, function (c) {
         if (c.id === 0x466E) { name = elementValue(data, c, '8'); nodeField(fn, 'FileName', name, c.dataStart, Math.min(c.size, 64)); }
-        else if (c.id === 0x4660) { mime = elementValue(data, c, 's'); nodeField(fn, 'FileMimeType', mime, c.dataStart, c.size); }
+        else if (c.id === 0x4660) { mime = elementValue(data, c, 's'); nodeField(fn, 'FileMediaType', mime, c.dataStart, c.size); }
         else if (c.id === 0x467E) { desc = elementValue(data, c, '8'); nodeField(fn, 'FileDescription', desc, c.dataStart, Math.min(c.size, 64)); }
         else if (c.id === 0x465C) { size = c.size; nodeField(fn, 'FileData', MA.formatSize(c.size), c.dataStart, Math.min(c.size, 32)); }
         else if (c.id === 0x46AE) nodeField(fn, 'FileUID', readUInt(data, c.dataStart, c.dataEnd), c.dataStart, c.size);
+        else if (c.id === 0x4675) nodeField(fn, 'FileReferral', hexBytes(data, c.dataStart, c.dataEnd), c.dataStart, c.size);
+        else if (c.id === 0x4661) nodeField(fn, 'FileUsedStartTime', readUInt(data, c.dataStart, c.dataEnd), c.dataStart, c.size);
+        else if (c.id === 0x4662) nodeField(fn, 'FileUsedEndTime', readUInt(data, c.dataStart, c.dataEnd), c.dataStart, c.size);
       });
       if (name) st.attachments.push({ name: name, mime: mime, size: size, desc: desc });
       node.children.push(fn);
@@ -1972,6 +2132,8 @@
         value: (ch.startSec == null ? '' : MA.formatDuration(ch.startSec) + ' ') + ch.title });
     }
 
+    if ((st.docType || '').toLowerCase() === 'webm') webmChecks(st);
+
     if (st.frames.length >= MAX_FRAMES && !st.frameCapNoted) {
       note(st, 'Only the first ' + MAX_FRAMES + ' frames were listed.');
     }
@@ -1983,6 +2145,30 @@
     result.bitrate = (duration > 0) ? Math.round((st.data.length || 0) * 8 / duration) : null;
     if (result.bitrate == null && st.data.length)
       note(st, 'Bitrate could not be computed because the duration is unknown.');
+  }
+
+  /**
+   * WebM container guidelines: the codec set and the timestamp scale are the
+   * two hard constraints a demuxer can check from the element tree alone.
+   */
+  var WEBM_CORE_CODECS = {
+    'V_VP8': 1, 'V_VP9': 1, 'V_AV1': 1, 'A_VORBIS': 1, 'A_OPUS': 1
+  };
+
+  function webmChecks(st) {
+    var result = st.result;
+    result.metadata.push({ key: 'Container', value: 'WebM (Matroska DocType "webm")' });
+    if (st.timecodeScale !== 1000000)
+      note(st, 'WebM files SHOULD use a TimestampScale of 1,000,000 ns; this file uses ' +
+        st.timecodeScale + ' ns.');
+    var foreign = [];
+    for (var i = 0; i < st.tracks.length; i++) {
+      var id = st.tracks[i].codecId || '';
+      if (!WEBM_CORE_CODECS[id]) foreign.push(id || '(missing CodecID)');
+    }
+    if (foreign.length)
+      note(st, 'Track codec(s) outside the WebM core set: ' + foreign.join(', ') +
+        ' — the file is readable as Matroska but not strictly WebM.');
   }
 
   function maxPts(frames) {
@@ -2021,6 +2207,13 @@
         (1e9 / tk.defaultDuration).toFixed(3) + ' fps)' });
     if (tk.flagDefault != null) ex.push({ label: 'FlagDefault', value: tk.flagDefault });
     if (tk.flagLacing != null) ex.push({ label: 'FlagLacing', value: tk.flagLacing ? 'yes' : 'no' });
+    var access = [];
+    if (tk.hearingImpaired) access.push('hearing impaired');
+    if (tk.visualImpaired) access.push('visual impaired');
+    if (tk.textDescriptions) access.push('text descriptions');
+    if (tk.original) access.push('original');
+    if (tk.commentary) access.push('commentary');
+    if (access.length) ex.push({ label: 'Track flags', value: access.join(', ') });
     if (tk.language) ex.push({ label: 'Language', value: tk.languageIETF || tk.language });
     if (tk.name) ex.push({ label: 'Track name', value: tk.name });
     if (tk.codecPrivate)
@@ -2036,6 +2229,8 @@
       if (tk.interlaced != null)
         ex.push({ label: 'FlagInterlaced', value: ['undetermined', 'progressive', 'interlaced'][tk.interlaced] || tk.interlaced });
       if (tk.stereoMode) ex.push({ label: 'StereoMode', value: tk.stereoMode });
+      if (tk.oldStereoMode != null) ex.push({ label: 'OldStereoMode', value: tk.oldStereoMode });
+      if (tk.aspectRatioType != null) ex.push({ label: 'AspectRatioType', value: tk.aspectRatioType });
       if (tk.alphaMode) ex.push({ label: 'AlphaMode', value: 'present (mode ' + tk.alphaMode + ')' });
       if (tk.chromaFormat != null)
         ex.push({ label: 'Chroma format', value: ['4:0:0', '4:2:0', '4:2:2', '4:4:4'][tk.chromaFormat] || tk.chromaFormat });
