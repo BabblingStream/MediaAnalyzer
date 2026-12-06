@@ -81,6 +81,10 @@
     var v = readU32(data, p);
     return v > 0x7fffffff ? v - 0x100000000 : v;
   }
+  function readI16(data, p) {
+    var v = readU16(data, p);
+    return v > 0x7fff ? v - 0x10000 : v;
+  }
   function readStr(data, p, n) {
     var s = '';
     for (var i = 0; i < n && p + i < data.length; i++) {
@@ -305,20 +309,23 @@
       formatId: 'avi', formatName: 'AVI (RIFF)', durationSec: null, bitrate: null,
       tracks: [], metadata: [], structures: [], frames: [], notes: [], codecContexts: {}
     };
-    if (fourcc(data, 8) !== 'AVI ') {
-      result.notes.push('The RIFF form type is not "AVI " (it may be AVIX or a non-AVI RIFF file).');
+    var formType = fourcc(data, 8);
+    if (formType !== 'AVI ' && formType !== 'AVIX') {
+      result.notes.push('The RIFF form type is neither "AVI " nor "AVIX" (this is not an AVI file).');
       return result;
     }
 
-    var root = MA.makeNode('riff', 'RIFF', 'RIFF AVI', 0, Math.min(data.length, 8 + readU32(data, 4)));
+    var root = MA.makeNode('riff', 'RIFF', 'RIFF ' + formType, 0,
+                           Math.min(data.length, 8 + readU32(data, 4)));
     MA.nodeField(root, 'ChunkSize', readU32(data, 4), 4, 4);
-    MA.nodeField(root, 'FormType', "'AVI '", 8, 4);
+    MA.nodeField(root, 'FormType', "'" + formType + "'", 8, 4);
     result.structures = [root];
 
     var streams = [];
     var avih = null;
     var moviChunks = [];
     var moviStart = 0;
+    var indexEntries = [];
 
     walkChunks(ctx, function (id, body, end, size, chunkStart, truncated) {
       if (id === 'LIST') {
@@ -334,9 +341,8 @@
           collectMovi(data, body + 4, end, listNode, moviChunks);
         }
       } else if (id === 'idx1') {
-        var count = Math.floor((end - body) / 16);
         var idxNode = MA.makeNode('chunk', 'idx1', 'AVI Index', chunkStart, 8 + size);
-        MA.nodeField(idxNode, 'entry_count', count, body, 4);
+        parseAviIndex(data, body, end, idxNode, indexEntries);
         root.children.push(idxNode);
       } else if (id === 'JUNK') {
         /* padding — not interesting */
@@ -349,10 +355,16 @@
     });
 
     // ---- streams -> tracks + frames ---------------------------------
-    // Bitrates need the byte totals that only exist after the movi walk.
+    // Byte totals must be known before the tracks are built so that the
+    // per-track bitrate can be derived.
+    moviChunks.forEach(function (c) {
+      var st = streams[c.streamNumber];
+      if (st) st.bytes = (st.bytes || 0) + c.size;
+    });
     streams.forEach(function (st) {
-      if (!st.bitrate && st.durationSec > 0 && st.bytes > 0) {
-        st.bitrate = Math.round(st.bytes * 8 / st.durationSec);
+      var dur = st.durationSec || (avih ? avih.durationSec : null);
+      if (!st.bitrate && dur > 0 && st.bytes > 0) {
+        st.bitrate = Math.round(st.bytes * 8 / dur);
       }
       var track = {
         id: st.number, type: st.kind,
@@ -364,7 +376,7 @@
         channels: st.channels || null,
         channelLayout: st.channels === 1 ? '1 (mono)' : st.channels === 2 ? '2 (stereo)' : (st.channels ? String(st.channels) : null),
         bitDepth: st.bitDepth || null,
-        durationSec: st.durationSec || null,
+        durationSec: dur || null,
         bitrate: st.bitrate || null,
         sampleCount: st.frameCount || 0,
         language: st.language || '',
@@ -377,7 +389,8 @@
     var perTrackIndex = {};
     moviChunks.forEach(function (c) {
       if (c.streamNumber == null) return;
-      var st = streams[c.streamNumber - 1];
+      // AVI chunk ids encode the zero-based stream number ("00dc" = stream 0).
+      var st = streams[c.streamNumber];
       if (!st) return;
       perTrackIndex[st.number] = (perTrackIndex[st.number] || 0) + 1;
       var isKey = c.id.charAt(3) === 'b' || c.id.charAt(3) === 'B' || perTrackIndex[st.number] === 1;
@@ -398,7 +411,6 @@
           { name: 'stream', syntax: '', bits: '', value: st.number, note: st.codecName || '', offset: c.offset - 8, depth: 0 }
         ])]
       });
-      st.bytes = (st.bytes || 0) + c.size;
     });
 
     if (result.frames.length > MAX_AVI_FRAMES) {
@@ -410,6 +422,11 @@
     if (avih) {
       result.durationSec = avih.durationSec;
       result.bitrate = avih.bitrate;
+      result.metadata.push({ key: 'AVI flags', value: avih.flagsText });
+      if (avih.width) {
+        result.metadata.push({ key: 'declared size',
+                               value: avih.width + '×' + avih.height });
+      }
       if (avih.width && !result.tracks.some(function (t) { return t.width; })) {
         result.notes.push('The main AVI header declares ' + avih.width + 'x' + avih.height + '.');
       }
@@ -418,6 +435,39 @@
       result.notes.push('No "movi" chunks were found — the AVI index may point at data stored elsewhere.');
     }
     return result;
+  }
+
+  /**
+   * 'idx1' — AVIOLDINDEX: a flat list of AVINDEXENTRY records
+   * { FOURCC ckid; DWORD dwFlags; DWORD dwChunkOffset; DWORD dwChunkLength; }.
+   */
+  function parseAviIndex(data, body, end, node, out) {
+    var count = Math.floor((end - body) / 16);
+    MA.nodeField(node, 'entry_count', count, body, 4);
+    var keyCount = 0, shown = Math.min(count, 8);
+    for (var i = 0; i < count; i++) {
+      var p = body + i * 16;
+      var ckid = fourcc(data, p);
+      var flags = readU32(data, p + 4);
+      var off = readU32(data, p + 8);
+      var len = readU32(data, p + 12);
+      if (flags & 0x00000010) keyCount++;
+      out.push({ ckid: ckid, flags: flags, offset: off, size: len });
+      if (i < shown) {
+        var fl = [];
+        if (flags & 0x00000010) fl.push('keyframe');
+        if (flags & 0x00000001) fl.push('list');
+        if (flags & 0x00000100) fl.push('no-time');
+        MA.nodeField(node, 'entry[' + i + ']',
+          "'" + ckid + "', flags 0x" + MA.pad(flags.toString(16), 8, '0') +
+          (fl.length ? ' (' + fl.join(', ') + ')' : '') +
+          ', offset ' + off + ', size ' + len, p, 16);
+      }
+    }
+    if (keyCount) MA.nodeField(node, 'keyframe entries', keyCount, body, 0);
+    if (count > shown) {
+      MA.nodeNote(node, (count - shown) + ' further index entries not listed.');
+    }
   }
 
   function listName(t) {
@@ -464,16 +514,22 @@
     var width = readU32(data, body + 32);
     var height = readU32(data, body + 36);
 
+    var flags = readU32(data, body + 12);
     MA.nodeField(node, 'dwMicroSecPerFrame', microPerFrame, body, 4);
     MA.nodeField(node, 'dwMaxBytesPerSec', maxBytesPerSec, body + 4, 4);
     MA.nodeField(node, 'dwPaddingGranularity', readU32(data, body + 8), body + 8, 4);
-    MA.nodeField(node, 'dwFlags', '0x' + MA.pad(readU32(data, body + 12).toString(16), 8, '0'), body + 12, 4);
+    MA.nodeField(node, 'dwFlags', '0x' + MA.pad(flags.toString(16), 8, '0') +
+      ' (' + aviMainFlags(flags) + ')', body + 12, 4);
     MA.nodeField(node, 'dwTotalFrames', totalFrames, body + 16, 4);
     MA.nodeField(node, 'dwInitialFrames', readU32(data, body + 20), body + 20, 4);
     MA.nodeField(node, 'dwStreams', readU32(data, body + 24), body + 24, 4);
     MA.nodeField(node, 'dwSuggestedBufferSize', readU32(data, body + 28), body + 28, 4);
     MA.nodeField(node, 'dwWidth', width, body + 32, 4);
     MA.nodeField(node, 'dwHeight', height, body + 36, 4);
+    for (var r = 0; r < 4; r++) {
+      MA.nodeField(node, 'dwReserved[' + r + ']', readU32(data, body + 40 + r * 4),
+                   body + 40 + r * 4, 4);
+    }
 
     var fps = microPerFrame > 0 ? 1000000 / microPerFrame : 0;
     if (fps) MA.nodeField(node, 'frame rate', MA.formatFps(fps), body, 0);
@@ -481,7 +537,8 @@
     if (durationSec) MA.nodeField(node, 'duration', MA.formatDuration(durationSec), body, 0);
 
     return { width: width, height: height, totalFrames: totalFrames, fps: fps,
-             durationSec: durationSec, bitrate: maxBytesPerSec * 8 || null };
+             durationSec: durationSec, bitrate: maxBytesPerSec * 8 || null,
+             flags: flags, flagsText: aviMainFlags(flags) };
   }
 
   function parseOdml(data, start, end, node, result) {
@@ -518,6 +575,14 @@
         var nm = readStr(data, body, Math.min(size, 64));
         MA.nodeField(node, 'stream name', nm, body, size);
         st.name = nm;
+      } else if (id === 'strd') {
+        st.extraDataSize = size;
+        MA.nodeNote(node, 'Codec/stream extra data, ' + size + ' bytes');
+      } else if (id === 'indx') {
+        parseAviSuperIndex(data, body, size, node);
+      } else if (id === 'vprp') {
+        st.hasVideoProperties = true;
+        MA.nodeNote(node, 'Video Properties header, ' + size + ' bytes');
       }
       p = body + size + (size & 1);
     }
@@ -527,29 +592,46 @@
   }
 
   function parseStrh(data, body, size, node, st) {
-    if (size < 48) return;
+    if (size < 48) return;               // AVISTREAMHEADER is 56 bytes
     var fccType = fourcc(data, body);
     var fccHandler = fourcc(data, body + 4);
+    var flags = readU32(data, body + 8);
+    var priority = readU16(data, body + 12);
+    var language = readU16(data, body + 14);
     var scale = readU32(data, body + 20);
     var rate = readU32(data, body + 24);
     var length = readU32(data, body + 32);
-    var sampleSize = readU32(data, body + 40);
-    var rcFrame = [readU16(data, body + 44), readU16(data, body + 46),
-                   readU16(data, body + 48), readU16(data, body + 50)];
+    var sampleSize = size >= 48 ? readU32(data, body + 44) : 0;
+    var quality = size >= 44 ? readU32(data, body + 40) : 0;
+    var rcFrame = size >= 56
+      ? [readI16(data, body + 48), readI16(data, body + 50),
+         readI16(data, body + 52), readI16(data, body + 54)]
+      : [0, 0, 0, 0];
 
     MA.nodeField(node, 'fccType', "'" + fccType + "'", body, 4);
     MA.nodeField(node, 'fccHandler', "'" + fccHandler + "'", body + 4, 4);
+    MA.nodeField(node, 'dwFlags', '0x' + MA.pad(flags.toString(16), 8, '0') +
+      ' (' + aviStreamFlags(flags) + ')', body + 8, 4);
+    MA.nodeField(node, 'wPriority', priority, body + 12, 2);
+    MA.nodeField(node, 'wLanguage', '0x' + MA.pad(language.toString(16), 4, '0'),
+                 body + 14, 2);
+    MA.nodeField(node, 'dwInitialFrames', readU32(data, body + 16), body + 16, 4);
     MA.nodeField(node, 'dwScale', scale, body + 20, 4);
     MA.nodeField(node, 'dwRate', rate, body + 24, 4);
     MA.nodeField(node, 'dwStart', readU32(data, body + 28), body + 28, 4);
     MA.nodeField(node, 'dwLength', length, body + 32, 4);
     MA.nodeField(node, 'dwSuggestedBufferSize', readU32(data, body + 36), body + 36, 4);
-    MA.nodeField(node, 'dwSampleSize', sampleSize, body + 40, 4);
-    if (size >= 52) MA.nodeField(node, 'rcFrame', rcFrame.join(', '), body + 44, 8);
+    MA.nodeField(node, 'dwQuality', quality === 0xffffffff ? 'default (-1)' : quality,
+                 body + 40, 4);
+    MA.nodeField(node, 'dwSampleSize', sampleSize, body + 44, 4);
+    if (size >= 56) {
+      MA.nodeField(node, 'rcFrame', rcFrame.join(', '), body + 48, 8);
+    }
 
     st.fccType = fccType;
     st.fccHandler = fccHandler;
     st.scale = scale; st.rate = rate; st.length = length;
+    st.sampleSize = sampleSize;
     st.kind = fccType === 'vids' ? 'video' : fccType === 'auds' ? 'audio'
             : fccType === 'txts' ? 'subtitle' : 'other';
     if (scale > 0 && rate > 0) {
@@ -557,9 +639,10 @@
       if (st.kind === 'video') st.fps = st.ratePerSec;
     }
     st.frameCount = length;
-    if (st.kind === 'video' && rcFrame[2] && rcFrame[3]) {
-      st.width = rcFrame[2];
-      st.height = rcFrame[3];
+    if (st.kind === 'video' && (rcFrame[2] - rcFrame[0]) > 0 &&
+        (rcFrame[3] - rcFrame[1]) > 0) {
+      st.width = rcFrame[2] - rcFrame[0];
+      st.height = rcFrame[3] - rcFrame[1];
     }
   }
 
@@ -572,20 +655,38 @@
       st.blockAlign = readU16(data, body + 12);
       st.bitDepth = readU16(data, body + 14);
       st.channels = readU16(data, body + 2);
-      st.codec = tag === 0x0055 ? 'mp3' : tag === 0x0001 ? 'pcm' : 'wav';
-      st.codecName = FMT_TAGS[tag] || ('Format 0x' + tag.toString(16));
+      var audioEntry = AVI_AUDIO_CODECS[tag];
+      st.codec = audioEntry ? audioEntry.codec : 'wav';
+      st.codecName = audioEntry ? audioEntry.name
+                               : (FMT_TAGS[tag] || ('Format 0x' + tag.toString(16)));
       MA.nodeField(node, 'wFormatTag', '0x' + MA.pad(tag.toString(16), 4, '0') + ' (' + st.codecName + ')', body, 2);
       MA.nodeField(node, 'nChannels', st.channels, body + 2, 2);
       MA.nodeField(node, 'nSamplesPerSec', st.sampleRate, body + 4, 4);
       MA.nodeField(node, 'nAvgBytesPerSec', st.byteRate, body + 8, 4);
       MA.nodeField(node, 'nBlockAlign', st.blockAlign, body + 12, 2);
       MA.nodeField(node, 'wBitsPerSample', st.bitDepth, body + 14, 2);
-      if (st.ratePerSec && st.ratePerSec > 0) {
-        // In AVI audio streams dwRate/dwScale give the sample rate.
+      // wFormatTag 0xFFFE carries the real format in the SubFormat GUID that
+      // follows the 16-byte WAVEFORMATEX (cbSize >= 22).
+      if (tag === 0xfffe) {
+        var cbSize = readU16(data, body + 16);
+        if (cbSize >= 22 && size >= 40) {
+          var subTag = readU16(data, body + 24);
+          var subEntry = AVI_AUDIO_CODECS[subTag];
+          MA.nodeField(node, 'SubFormat GUID first 2 bytes',
+                       '0x' + MA.pad(subTag.toString(16), 4, '0'), body + 24, 2);
+          if (subEntry) {
+            st.codec = subEntry.codec;
+            st.codecName = subEntry.name;
+          }
+        }
+      }
+      if (st.sampleSize > 0 && st.ratePerSec > 0) {
+        // For blocked audio, dwRate/dwScale is the sample rate; with VBR
+        // (dwSampleSize == 0) only WAVEFORMATEX is authoritative.
         st.sampleRate = st.ratePerSec;
         MA.nodeField(node, 'sample rate (from strh)', st.sampleRate, body, 0);
       }
-      st.durationSec = st.sampleRate > 0 && st.frameCount ? st.frameCount / st.sampleRate : null;
+      st.durationSec = audioDuration(st);
     } else if (st.kind === 'video' && size >= 40) {
       // BITMAPINFOHEADER
       var biSize = readU32(data, body);
@@ -595,9 +696,11 @@
       var compression = fourcc(data, body + 16);
       st.width = w; st.height = Math.abs(h);
       st.bitDepth = bitCount;
-      st.codec = compression === 'H264' ? 'h264' : compression === 'XVID' || compression === 'DIVX' ? 'mpeg4'
-               : compression === 'MJPG' ? 'mjpeg' : (compression || 'rgb');
-      st.codecName = aviVideoCodecName(compression);
+      var vEntry = AVI_VIDEO_CODECS[compression];
+      st.codec = vEntry ? vEntry.codec
+                        : (compression && compression.trim()
+                           ? compression.trim().toLowerCase() : 'rgb');
+      st.codecName = vEntry ? vEntry.name : aviVideoCodecName(compression);
       MA.nodeField(node, 'biSize', biSize, body, 4);
       MA.nodeField(node, 'biWidth', w, body + 4, 4);
       MA.nodeField(node, 'biHeight', h + (h < 0 ? ' (top-down)' : ''), body + 8, 4);
@@ -609,6 +712,11 @@
       MA.nodeField(node, 'biYPelsPerMeter', readI32(data, body + 28), body + 28, 4);
       MA.nodeField(node, 'biClrUsed', readU32(data, body + 32), body + 32, 4);
       MA.nodeField(node, 'biClrImportant', readU32(data, body + 36), body + 36, 4);
+      if (biSize > 40 && body + Math.min(biSize, size) <= body + size) {
+        var extra = Math.min(biSize, size) - 40;
+        MA.nodeField(node, 'Codec extra data', extra + ' bytes',
+                     body + 40, Math.min(extra, 32));
+      }
     } else {
       MA.nodeNote(node, 'Unrecognised stream format (' + size + ' bytes).');
     }
@@ -616,16 +724,127 @@
     if (st.durationSec && st.bytes) st.bitrate = Math.round(st.bytes * 8 / st.durationSec);
   }
 
+  function audioDuration(st) {
+    if (st.rate > 0 && st.frameCount) return st.frameCount * st.scale / st.rate;
+    if (st.sampleRate > 0 && st.frameCount) return st.frameCount / st.sampleRate;
+    return null;
+  }
+
+  /**
+   * OpenDML 'indx' super index (AVISUPERINDEX): 24-byte header followed by
+   * AVIINDEXENTRY records that point at standard 'ix##' index chunks.
+   */
+  function parseAviSuperIndex(data, body, size, node) {
+    if (size < 24) {
+      MA.nodeNote(node, 'Super index is shorter than its 24-byte header.');
+      return;
+    }
+    var longs = readU16(data, body);
+    var subType = data[body + 2];
+    var indexType = data[body + 3];
+    var entries = readU32(data, body + 4);
+    var chunkId = fourcc(data, body + 8);
+    MA.nodeField(node, 'wLongsPerEntry', longs, body, 2);
+    MA.nodeField(node, 'bIndexSubType', subType, body + 2, 1);
+    MA.nodeField(node, 'bIndexType', indexType === 0 ? 'AVI_INDEX_OF_INDEXES'
+      : indexType === 1 ? 'AVI_INDEX_OF_CHUNKS' : String(indexType), body + 3, 1);
+    MA.nodeField(node, 'nEntriesInUse', entries, body + 4, 4);
+    MA.nodeField(node, 'dwChunkId', "'" + chunkId + "'", body + 8, 4);
+    for (var r = 0; r < 3; r++) {
+      MA.nodeField(node, 'dwReserved[' + r + ']', readU32(data, body + 12 + r * 4),
+                   body + 12 + r * 4, 4);
+    }
+    var entrySize = longs * 4;
+    if (entrySize < 8) entrySize = 8;
+    var shown = Math.min(entries, 4);
+    for (var i = 0; i < shown && body + 24 + (i + 1) * entrySize <= body + size; i++) {
+      var p = body + 24 + i * entrySize;
+      if (indexType === 0 && entrySize >= 16) {
+        var qwOffset = readU32(data, p) + readU32(data, p + 4) * 0x100000000;
+        MA.nodeField(node, 'entry[' + i + ']',
+          'offset ' + qwOffset + ', size ' + readU32(data, p + 8) +
+          ', duration ' + readU32(data, p + 12), p, entrySize);
+      } else {
+        MA.nodeField(node, 'entry[' + i + ']',
+          'offset ' + readU32(data, p) + ', size ' + readU32(data, p + 4) +
+          (longs >= 3 ? ', duration ' + readU32(data, p + 8) : ''),
+          p, entrySize);
+      }
+    }
+    if (entries > shown) {
+      MA.nodeNote(node, (entries - shown) + ' further index entries not listed.');
+    }
+  }
+
+  function aviMainFlags(f) {
+    var out = [];
+    if (f & 0x00000010) out.push('AVIF_HASINDEX');
+    if (f & 0x00000020) out.push('AVIF_MUSTUSEINDEX');
+    if (f & 0x00000100) out.push('AVIF_ISINTERLEAVED');
+    if (f & 0x00000800) out.push('AVIF_TRUSTCKTYPE');
+    if (f & 0x00010000) out.push('AVIF_WASCAPTUREFILE');
+    if (f & 0x00020000) out.push('AVIF_COPYRIGHTED');
+    return out.length ? out.join(', ') : 'none';
+  }
+
+  function aviStreamFlags(f) {
+    var out = [];
+    if (f & 0x00000001) out.push('AVISF_DISABLED');
+    if (f & 0x00010000) out.push('AVISF_VIDEO_PALCHANGES');
+    return out.length ? out.join(', ') : 'none';
+  }
+
+  /** AVI video FourCC → { codec id, display name }. */
+  var AVI_VIDEO_CODECS = {
+    'DIB ': { codec: 'rgb', name: 'Uncompressed RGB' },
+    'RGB ': { codec: 'rgb', name: 'Uncompressed RGB' },
+    'MJPG': { codec: 'mjpeg', name: 'Motion JPEG' },
+    'H264': { codec: 'h264', name: 'H.264 / AVC' },
+    'X264': { codec: 'h264', name: 'H.264 / AVC' },
+    'HEVC': { codec: 'h265', name: 'H.265 / HEVC' },
+    'H265': { codec: 'h265', name: 'H.265 / HEVC' },
+    'XVID': { codec: 'mpeg4', name: 'MPEG-4 ASP (Xvid)' },
+    'DIVX': { codec: 'mpeg4', name: 'MPEG-4 ASP (DivX)' },
+    'DIV3': { codec: 'mpeg4', name: 'DivX 3 MPEG-4' },
+    'DIV4': { codec: 'mpeg4', name: 'DivX 4 MPEG-4' },
+    'DX50': { codec: 'mpeg4', name: 'MPEG-4 ASP (DivX 5)' },
+    'MP42': { codec: 'mpeg4', name: 'MPEG-4 v2' },
+    'MP43': { codec: 'mpeg4', name: 'MPEG-4 v3' },
+    'MP4V': { codec: 'mpeg4', name: 'MPEG-4 Visual' },
+    'VP80': { codec: 'vp8', name: 'VP8' },
+    'VP90': { codec: 'vp9', name: 'VP9' },
+    'AV01': { codec: 'av1', name: 'AV1' },
+    'HFYU': { codec: 'huffyuv', name: 'HuffYUV' },
+    'LAGS': { codec: 'lagarith', name: 'Lagarith' },
+    'FFV1': { codec: 'ffv1', name: 'FFV1' },
+    'CVID': { codec: 'cinepak', name: 'Cinepak' },
+    'IV50': { codec: 'indeo5', name: 'Indeo 5' },
+    'SVQ3': { codec: 'svq3', name: 'Sorenson 3' },
+    'WMV3': { codec: 'wmv3', name: 'Windows Media Video 9' },
+    'WVC1': { codec: 'vc1', name: 'VC-1' }
+  };
+
+  /** AVI audio WAVE tag → { codec id, display name }. */
+  var AVI_AUDIO_CODECS = {
+    0x0001: { codec: 'pcm', name: 'PCM (uncompressed)' },
+    0x0002: { codec: 'adpcm', name: 'Microsoft ADPCM' },
+    0x0006: { codec: 'alaw', name: 'ITU G.711 A-law' },
+    0x0007: { codec: 'mulaw', name: 'ITU G.711 µ-law' },
+    0x0011: { codec: 'adpcm', name: 'IMA ADPCM' },
+    0x0050: { codec: 'mp2', name: 'MPEG Audio Layer 2' },
+    0x0055: { codec: 'mp3', name: 'MP3' },
+    0x00ff: { codec: 'aac', name: 'AAC' },
+    0x0160: { codec: 'wma1', name: 'Windows Media Audio 1' },
+    0x0161: { codec: 'wma2', name: 'Windows Media Audio 2' },
+    0x0162: { codec: 'wmapro', name: 'Windows Media Audio Professional' },
+    0x2000: { codec: 'ac3', name: 'AC-3' },
+    0x2001: { codec: 'dts', name: 'DTS' },
+    0xfffe: { codec: 'waveext', name: 'WAVEFORMATEXTENSIBLE' }
+  };
+
   function aviVideoCodecName(cc) {
-    var m = {
-      'DIB ': 'Uncompressed RGB', 'RGB ': 'Uncompressed RGB', 'MJPG': 'Motion JPEG',
-      'H264': 'H.264 / AVC', 'XVID': 'MPEG-4 ASP (Xvid)', 'DIVX': 'MPEG-4 ASP (DivX)',
-      'DX50': 'MPEG-4 ASP (DivX 5)', 'MP42': 'MPEG-4 v2', 'MP43': 'MPEG-4 v3',
-      'MP4V': 'MPEG-4 Visual', 'VP80': 'VP8', 'VP90': 'VP9', 'AV01': 'AV1',
-      'HFYU': 'HuffYUV', 'LAGS': 'Lagarith', 'FFV1': 'FFV1', 'CVID': 'Cinepak',
-      'IV50': 'Indeo 5', 'SVQ3': 'Sorenson 3', 'WMV3': 'Windows Media 9'
-    };
-    return m[cc] || ('FourCC "' + cc + '"');
+    var e = AVI_VIDEO_CODECS[cc];
+    return e ? e.name : ('FourCC "' + cc + '"');
   }
 
   /** Collect the movi chunk list. AVI chunk ids encode "<stream><type>". */
