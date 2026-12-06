@@ -38,6 +38,7 @@
   var TAG_TYPE = { 8: 'audio', 9: 'video', 18: 'script' };
 
   var VIDEO_CODEC = {
+    1:  { name: 'JPEG (reserved)', codec: 'jpeg' },
     2:  { name: 'Sorenson H.263', codec: 'h263' },
     3:  { name: 'Screen video', codec: 'screen' },
     4:  { name: 'On2 VP6', codec: 'vp6' },
@@ -352,12 +353,16 @@
     if (p + 4 <= size) {
       var prev0 = (data[p] * 16777216) + (data[p + 1] * 65536) + (data[p + 2] * 256) + data[p + 3];
       nodeField(hdr, 'PreviousTagSize0', prev0, p, 4);
+      if (prev0 !== 0)
+        notes.push('PreviousTagSize0 is ' + prev0 + ' — the spec requires 0 for the first tag.');
       p += 4;
     } else {
       nodeField(hdr, 'PreviousTagSize0', '(missing)', p, 0);
     }
     result.structures.push(hdr);
 
+    if (version !== 1)
+      notes.push('FLV Version is ' + version + ' — the spec defines version 1.');
     result.extra.push({ label: 'Audio present (header flag)', value: hasAudio ? 'yes' : 'no' });
     result.extra.push({ label: 'Video present (header flag)', value: hasVideo ? 'yes' : 'no' });
 
@@ -386,6 +391,10 @@
       var tsExt = data[tagStart + 7];
       var timestamp = tsExt * 16777216 + ts24;                  // milliseconds
       var streamId = (data[tagStart + 8] << 16) | (data[tagStart + 9] << 8) | data[tagStart + 10];
+      if (streamId !== 0 && !st.streamIdWarned) {
+        st.streamIdWarned = true;
+        notes.push('Tag StreamID is ' + streamId + ' — the FLV spec reserves it and always sets 0.');
+      }
       var ds = tagStart + 11;
       var de = ds + dataSize;
 
@@ -790,6 +799,12 @@
       st.audio.sampleRate = sampleRate;
       st.audio.channels = channels;
       st.audio.bitDepth = sampleSize;
+    }
+    if (fmt === 10 && rateIdx !== 3 && !st.aacRateWarned) {
+      // FLV §E.4.2.1: for AAC the SoundRate field is always 3 (44 kHz).
+      st.aacRateWarned = true;
+      result.notes.push('AAC audio tag uses SoundRate index ' + rateIdx +
+        ' — the FLV spec fixes it at 3 (44 kHz); the real rate comes from the AudioSpecificConfig.');
     }
     if (result.frames.length >= MAX_FRAMES) return;
 
