@@ -807,7 +807,8 @@
         r.endBlock();
       }
       // -------- ref_pic_list_modification( ) --------
-      parseRefPicListModification(r, st, info);
+      // Only called for P/SP/B slices per 7.3.3; I slices have no list to modify.
+      if (st % 5 !== 2 && st % 5 !== 4) parseRefPicListModification(r, st, info);
       // -------- pred_weight_table( ) --------
       var needWeight =
         (pps.weightedPredFlag === 1 && (info.sliceType === 'P' || info.sliceType === 'SP')) ||

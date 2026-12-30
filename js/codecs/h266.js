@@ -107,9 +107,9 @@
     prefix = prefix || 'general_';
     if (maxSubLayersMinus1 == null) maxSubLayersMinus1 = 0;
     if (profileTierPresentFlag == null) profileTierPresentFlag = true;
-    r.depth++;
     r.group('profile_tier_level( profileTierPresentFlag = ' + (profileTierPresentFlag ? 1 : 0) +
             ', MaxNumSubLayersMinus1 = ' + maxSubLayersMinus1 + ' )');
+    r.depth++;
     var profileIdc = 0, tier = 0;
     if (profileTierPresentFlag) {
       r.cond('profileTierPresentFlag');
@@ -167,8 +167,8 @@
    */
   function parseConstraintsInfo(r, info) {
     var out = {};
-    r.depth++;
     r.group('general_constraints_info()');
+    r.depth++;
     var present = r.flag('gci_present_flag');
     if (present) {
       r.cond('gci_present_flag');
@@ -311,8 +311,8 @@
   function refPicListStruct(r, listIdx, rplsIdx, longTerm, pocBits, numLists, interLayer,
                             weighted) {
     var tag = '[' + listIdx + '][' + rplsIdx + ']';
-    r.depth++;
     r.group('ref_pic_list_struct( listIdx = ' + listIdx + ', rplsIdx = ' + rplsIdx + ' )');
+    r.depth++;
     var entries = r.ue('num_ref_entries' + tag);
     var ltrpInHeader = 0;
     if (longTerm && rplsIdx < numLists && entries > 0) {
@@ -373,8 +373,8 @@
    * sh_num_ref_idx_active_override_flag / pred_weight_table() can be sized.
    */
   function readRefPicLists(r, sps, pps, out) {
-    r.depth++;
     r.group('ref_pic_lists()');
+    r.depth++;
     var rpls = sps.rpls || [[], []];
     var numRpl = sps.numRpl || [0, 0];
     var pocBits = sps.log2MaxPocLsb || 8;
@@ -436,8 +436,8 @@
 
   /** pred_weight_table() — 7.3.8. */
   function readPredWeightTable(r, sps, pps, rplInfo, numRefIdxActive) {
-    r.depth++;
     r.group('pred_weight_table()');
+    r.depth++;
     var chroma = (sps.chromaFormatIdc || 0) !== 0;
     var entries = rplInfo ? rplInfo.entries : [0, 0];
     r.ue('luma_log2_weight_denom');
@@ -515,9 +515,9 @@
 
   /** dpb_parameters( MaxSubLayersMinus1, subLayerInfoFlag ) — 7.3.3.3. */
   function readDpbParameters(r, maxSubLayersMinus1, subLayerInfoFlag) {
-    r.depth++;
     r.group('dpb_parameters( MaxSubLayersMinus1 = ' + maxSubLayersMinus1 +
             ', subLayerInfoFlag = ' + (subLayerInfoFlag ? 1 : 0) + ' )');
+    r.depth++;
     var start = subLayerInfoFlag ? 0 : maxSubLayersMinus1;
     for (var i = start; i <= maxSubLayersMinus1; i++) {
       r.ue('dpb_max_dec_pic_buffering_minus1[' + i + ']');
@@ -756,8 +756,8 @@
 
   /** sublayer_hrd_parameters( subLayerId ) — 7.3.5.3. */
   function readSublayerHrd(r, subLayerId, cpbCnt, duHrd) {
-    r.depth++;
     r.group('sublayer_hrd_parameters( subLayerId = ' + subLayerId + ' )');
+    r.depth++;
     for (var j = 0; j <= cpbCnt; j++) {
       r.ue('bit_rate_value_minus1[' + subLayerId + '][' + j + ']');
       r.ue('cpb_size_value_minus1[' + subLayerId + '][' + j + ']');
@@ -777,8 +777,8 @@
    * (7.3.5.1 and 7.3.5.2). The caller supplies the surrounding if() braces.
    */
   function readGeneralTimingHrd(r, info) {
-    r.depth++;
     r.group('general_timing_hrd_parameters()');
+    r.depth++;
     var numUnits = r.u('num_units_in_tick', 32);
     var timeScale = r.u('time_scale', 32);
     if (numUnits > 0) {
@@ -823,9 +823,9 @@
       r.note('hrd_cpb_cnt_minus1 = ' + cpbCnt + ' is implausible — OLS HRD syntax omitted');
       return { incomplete: true };
     }
-    r.depth++;
     r.group('ols_timing_hrd_parameters( firstSubLayer = ' + first +
             ', MaxSubLayersVal = ' + maxSubLayersMinus1 + ' )');
+    r.depth++;
     for (var i = first; i <= maxSubLayersMinus1; i++) {
       var fpg = r.flag('fixed_pic_rate_general_flag[' + i + ']');
       var fpw = fpg;
@@ -962,9 +962,9 @@
         r.cond('sps_ptl_dpb_hrd_params_present_flag');
         var subLayerDpb = 0;
         if (maxSubLayersMinus1 > 0) subLayerDpb = r.flag('sps_sublayer_dpb_params_flag');
-        r.depth++;
         r.group('dpb_parameters( MaxSubLayersMinus1 = ' + maxSubLayersMinus1 +
                 ', subLayerInfoFlag = ' + subLayerDpb + ' )');
+        r.depth++;
         for (i = subLayerDpb ? 0 : maxSubLayersMinus1; i <= maxSubLayersMinus1; i++) {
           r.ue('dpb_max_dec_pic_buffering_minus1[' + i + ']');
           r.ue('dpb_max_num_reorder_pics[' + i + ']');
@@ -1242,8 +1242,8 @@
         r.cond('sps_vui_parameters_present_flag');
         var vuiPayloadSize = r.ue('sps_vui_payload_size_minus1') + 1;
         while (r.bitPos() % 8 !== 0 && r.bitsLeft() > 0) r.flag('sps_vui_alignment_zero_bit');
-        r.depth++;
         r.group('vui_payload( payloadSize = ' + vuiPayloadSize + ' )');
+        r.depth++;
         var vuiStartBit = r.bitPos();
         parseVUI(r, info, vuiPayloadSize);
         /* 7.3.2.21 — vui_payload() tail, in syntax order:
@@ -1289,8 +1289,8 @@
         ext7 = r.u('sps_extension_7bits', 7);
         if (rangeExt) {
           r.cond('sps_range_extension_flag');
-          r.depth++;
           r.group('sps_range_extension()');
+          r.depth++;
           info.extendedPrecision = r.flag('sps_extended_precision_flag');
           if (transformSkip) {
             r.cond('sps_transform_skip_enabled_flag');
@@ -1320,8 +1320,8 @@
   }
 
   function parseVUI(r, info, payloadSize) {
-    r.depth++;
     r.group('vui_parameters( payloadSize = ' + (payloadSize == null ? '—' : payloadSize) + ' )');
+    r.depth++;
     var progressive = r.flag('vui_progressive_source_flag');
     var interlaced = r.flag('vui_interlaced_source_flag');
     r.flag('vui_non_packed_constraint_flag');
@@ -1787,8 +1787,8 @@
   /** alf_data() inside picture_header_structure() / slice_header(). */
   function readAlfData(r, sps, prefix) {
     var chromaFormat = sps.chromaFormatIdc == null ? 1 : sps.chromaFormatIdc;
-    r.depth++;
     r.group('alf_data()');
+    r.depth++;
     var n = r.u(prefix + '_num_alf_aps_ids_luma', 3);
     for (var i = 0; i < n && i < 8; i++) {
       r.u(prefix + '_alf_aps_id_luma[' + i + ']', 3);
@@ -2439,8 +2439,10 @@
       }
     }
     r.group('byte_alignment()');
+    r.depth++;
     r.flag('byte_alignment_bit_equal_to_one');
     while (r.bitPos() % 8 !== 0 && r.bitsLeft() > 0) r.flag('byte_alignment_bit_equal_to_zero');
+    r.endBlock();
     var dataBytes = Math.floor(r.bitsLeft() / 8);
     r.group('slice_data()');
     r.note('CABAC slice data, ' + dataBytes + ' bytes (not decoded)');
@@ -2622,22 +2624,22 @@
       info.chromaPresent = r.flag('aps_chroma_present_flag');
       if (typeVal === 0) {
         r.cond('aps_params_type == ALF_APS');
-        r.depth++;
         r.group('alf_data()');
+        r.depth++;
         readApsAlfData(r, info);
         r.depth--;
         r.endBlock();
       } else if (typeVal === 1) {
         r.cond('aps_params_type == LMCS_APS');
-        r.depth++;
         r.group('lmcs_data()');
+        r.depth++;
         readApsLmcsData(r, info);
         r.depth--;
         r.endBlock();
       } else if (typeVal === 2) {
         r.cond('aps_params_type == SCALING_APS');
-        r.depth++;
         r.group('scaling_list_data()');
+        r.depth++;
         readApsScalingListData(r, info);
         r.depth--;
         r.endBlock();

@@ -454,8 +454,8 @@
 
       var listed = Math.min(numTracks, MAX_CUESHEET_TRACKS);
       for (var t = 0; t < listed; t++) {
-        r.depth++;
         r.group('cuesheet_track[' + t + ']');
+        r.depth++;
         var trackOffset = readWide(r, 'track[' + t + '].offset', 64, 'samples');
         var trackNumber = r.u('track[' + t + '].number', 8, '1..99 for CD-DA, 170 = lead-out');
         var isrcStart = r.bytePos();

@@ -499,13 +499,13 @@
   };
 
   /**
-   * Start a conditional block following the spec pseudocode: emits a
-   * `if ( condition ) {` group row at the current depth and pushes one
+   * Start a conditional block following the spec pseudocode: emits an
+   * `if(condition){` group row at the current depth and pushes one
    * indentation level. Pair with `endBlock()` to close it.
    */
   SyntaxReader.prototype.cond = function (condition) {
     this.rows.push({
-      name: 'if ( ' + condition + ' ) {', syntax: '', bits: '', value: '', note: '',
+      name: condLabel(condition), syntax: '', bits: '', value: '', note: '',
       offset: this.base + Math.floor(this.bitPos() / 8), depth: this.depth, group: true, cond: true
     });
     this.depth++;
@@ -674,7 +674,7 @@
   };
   SyntaxReaderLSB.prototype.cond = function (condition) {
     this.rows.push({
-      name: 'if ( ' + condition + ' ) {', syntax: '', bits: '', value: '', note: '',
+      name: condLabel(condition), syntax: '', bits: '', value: '', note: '',
       offset: this.base + Math.floor(this.bitPos() / 8), depth: this.depth, group: true, cond: true
     });
     this.depth++;
@@ -694,6 +694,122 @@
     if (this.rows.length) this.rows[this.rows.length - 1].value = v;
     return v;
   };
+
+  /* ==========================================================================
+   * Syntax text formatting
+   *
+   * The rows mirror the spec pseudocode, which is typeset loosely in the
+   * standards ("if ( flag ) {"). The panel shows the same syntax compactly:
+   *   - "f( x )"    -> "f(x)"          (no space inside a call)
+   *   - "if ( c )"  -> "if(c)"         (no space before the parenthesis)
+   *   - a called function's body is visually enclosed in { } and indented,
+   *     while the call line itself stays at its own level.
+   * ========================================================================*/
+
+  /** Compact a signature / condition line: `f( x )` -> `f(x)`. */
+  function compactSyntax(text) {
+    if (text == null) return '';
+    var s = String(text).replace(/[\t ]+/g, ' ');
+    s = s.replace(/\(\s+/g, '(').replace(/\s+\)/g, ')');
+    s = s.replace(/\[\s+/g, '[').replace(/\s+\]/g, ']');
+    s = s.replace(/\b(if|for|while|switch)\s+\(/g, '$1(');
+    s = s.replace(/\)\s*\{/g, '){');
+    s = s.replace(/\s+([,;])/g, '$1');
+    return s.replace(/^\s+|\s+$/g, '');
+  }
+
+  /**
+   * Label for a cond() row. Conditions that are themselves an `if`/`for`/
+   * `while`/`switch` statement keep their own keyword; plain expressions are
+   * wrapped in `if(...)`. Either way the body brace is appended here.
+   */
+  function condLabel(condition) {
+    var c = compactSyntax(condition);
+    if (/^(?:if|for|while|switch|else\s+if)\b/.test(c)) {
+      return c.charAt(c.length - 1) === '{' ? c : c + '{';
+    }
+    return 'if(' + c + '){';
+  }
+
+  /*
+   * Turn raw rows into display rows:
+   *   - every name is compacted;
+   *   - a group row heading indented content gets a `{` appended, so a nested
+   *     function call reads `ref_pic_list_modification(){ ... }`;
+   *   - `}` rows are matched against the braces actually opened, and a codec
+   *     that only adjusts `depth` by hand still gets a closing brace when the
+   *     indentation drops back.
+   */
+  function formatSyntaxRows(rows) {
+    if (!rows || !rows.length) return [];
+
+    var out = [];
+    var stack = [];                    // one entry per open brace: { level }
+
+    function copyRow(row, depth) {
+      var copy = {};
+      for (var k in row) {
+        if (Object.prototype.hasOwnProperty.call(row, k)) copy[k] = row[k];
+      }
+      copy.depth = depth;
+      copy.name = compactSyntax(row.name);
+      return copy;
+    }
+    function closeBrace(level) {
+      out.push({
+        name: '}', syntax: '', bits: '', value: '', note: '',
+        offset: null, depth: level, group: true, closing: true
+      });
+    }
+    function opensBrace(name) {
+      return !!name && name.charAt(name.length - 1) === '{';
+    }
+    function isComment(name) {
+      return /^\s*(\/\/|\/\*)/.test(name || '');
+    }
+
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var d = row.depth || 0;
+      var name = compactSyntax(row.name);
+      var isClose = !!row.closing || name === '}';
+
+      if (isClose) {
+        // Close the innermost blocks that end here; a `}` with no matching
+        // open brace (an empty body whose heading never opened one) is dropped.
+        while (stack.length && stack[stack.length - 1].level > d) {
+          closeBrace(stack.pop().level);
+        }
+        if (stack.length && stack[stack.length - 1].level === d) {
+          stack.pop();
+          out.push(copyRow(row, d));
+        }
+        continue;
+      }
+
+      // Indentation fell back to (or above) an open brace: that block ended
+      // without an explicit closing row.
+      while (stack.length && stack[stack.length - 1].level >= d) {
+        closeBrace(stack.pop().level);
+      }
+
+      // A row one level deeper than its previous group row means that group
+      // row calls a syntax function — enclose its body in braces.
+      var prev = out.length ? out[out.length - 1] : null;
+      if (prev && prev.group && !prev.closing && !isComment(prev.name) &&
+          d > prev.depth && !opensBrace(prev.name)) {
+        prev.name += '{';
+        stack.push({ level: prev.depth });
+      }
+
+      var copy = copyRow(row, d);
+      if (copy.group && !isComment(copy.name) && opensBrace(copy.name)) stack.push({ level: d });
+      out.push(copy);
+    }
+
+    while (stack.length) closeBrace(stack.pop().level);
+    return out;
+  }
 
   /** A section of a syntax panel: heading + spec-style rows. */
   function syntaxTable(title, sub, rows) {
@@ -1065,6 +1181,8 @@
 
   MA.syntaxTable = syntaxTable;
   MA.synSection = synSection;
+  MA.compactSyntax = compactSyntax;
+  MA.formatSyntaxRows = formatSyntaxRows;
 
   MA.unescapeRbsp = unescapeRbsp;
   MA.annexBUnits = annexBUnits;

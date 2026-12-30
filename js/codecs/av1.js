@@ -339,8 +339,8 @@
     var r = new LSB(data, { offset: start, length: end - start, base: base == null ? start : base });
     var info = {};
     try {
-      r.depth++;
       r.group('sequence_header_obu( )');
+      r.depth++;
       var profile = r.f('seq_profile', 3);
       info.seqProfile = profile;
       r.note('profile ' + profile);
@@ -858,8 +858,8 @@
     var r = new LSB(data, { offset: start, length: end - start, base: base == null ? start : base });
     var info = {};
     try {
-      r.depth++;
       r.group('uncompressed_header( )');
+      r.depth++;
       var reduced = !!ctx.reducedStillPictureHeader;
       var frameIdLen = ctx.idLen || 0;
       var showExisting = 0;

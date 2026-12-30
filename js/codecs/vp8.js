@@ -42,8 +42,8 @@
 
     try {
       /* ---------------- frame tag (RFC 6386 §9.1) ---------------- */
+      r.group('frame_tag', 'uncompressed data chunk');
       r.depth++;
-      r.group('frame_tag  // uncompressed data chunk');
       var frameType = r.f('frame_type', 1);
       r.note(frameType === 0 ? '0 = key frame' : '1 = inter frame');
       info.frameType = frameType;
@@ -62,8 +62,8 @@
       var keyHeaderBytes = 0;
       if (info.isKey) {
         keyHeaderBytes = 7;
-        r.depth++;
         r.group('key_frame_header');
+        r.depth++;
         var sc = [r.un('start_code[' + 0 + ']', 8), r.un('start_code[1]', 8),
                   r.un('start_code[2]', 8)];
         var scOk = sc[0] === START_CODE[0] && sc[1] === START_CODE[1] && sc[2] === START_CODE[2];
@@ -87,7 +87,6 @@
       }
 
       /* ---------------- segmentation ---------------- */
-      r.depth++;
       var segEnabled = r.f('segmentation_enabled', 1);
       info.segmentationEnabled = segEnabled === 1;
       r.note(segEnabled ? 'segmentation in use' : 'segmentation disabled');
@@ -137,11 +136,10 @@
         }
         r.endBlock();
       }
-      r.endBlock();
 
       /* ---------------- loop filter ---------------- */
-      r.depth++;
       r.group('loop_filter_header');
+      r.depth++;
       info.filterType = r.f('filter_type', 1);
       r.note(info.filterType ? 'simple filter' : 'normal filter');
       info.loopFilterLevel = r.f('loop_filter_level', 6);
@@ -189,8 +187,8 @@
       r.note(info.tokenPartitions + ' DCT partition(s)');
 
       /* ---------------- quantiser indices ---------------- */
-      r.depth++;
       r.group('quant_indices( )');
+      r.depth++;
       info.yAcQi = r.f('y_ac_qi', 7);
       r.note('base quantiser index ' + info.yAcQi + ' (0-127)');
       info.quantDeltas = {};

@@ -878,8 +878,8 @@
 
   /** sps_multilayer_extension() — Annex F, one flag. */
   function parseSpsMultilayerExt(r) {
-    r.depth++;
     r.group('sps_multilayer_extension()');
+    r.depth++;
     var f = r.flag('inter_view_mv_vert_constraint_flag');
     r.note(f ? 'inter-view MV vertical component constraint applies' : '');
     r.endBlock();
@@ -887,8 +887,8 @@
 
   /** sps_3d_extension() — Annex I, fixed structure over d = 0..1. */
   function parseSps3dExt(r) {
-    r.depth++;
     r.group('sps_3d_extension()');
+    r.depth++;
     r.group('for( d = 0; d <= 1; d++ ) {');
     r.depth++;
     for (var d = 0; d <= 1; d++) {
@@ -924,8 +924,8 @@
    * and the chroma bit depth for components 1 and 2 (§7.4.3.2.3).
    */
   function parseSpsSccExt(r, info) {
-    r.depth++;
     r.group('sps_scc_extension()');
+    r.depth++;
     var currPicRef = r.flag('sps_curr_pic_ref_enabled_flag');
     if (currPicRef) {
       r.cond('sps_curr_pic_ref_enabled_flag');
@@ -969,8 +969,8 @@
    * is u(v) with v from luma/chroma_bit_depth_entry_minus8 (§7.4.3.3.3).
    */
   function parsePpsSccExt(r) {
-    r.depth++;
     r.group('pps_scc_extension()');
+    r.depth++;
     var out = {};
     out.currPicRef = r.flag('pps_curr_pic_ref_enabled_flag');
     var act = r.flag('residual_adaptive_colour_transform_enabled_flag');
@@ -1018,8 +1018,8 @@
    * mapping table. res_coeff_r is u(v) with v = CMResLSBits (F.7.4.3.3).
    */
   function parsePpsMultilayerExt(r) {
-    r.depth++;
     r.group('pps_multilayer_extension()');
+    r.depth++;
     r.flag('poc_reset_info_present_flag');
     if (r.flag('pps_infer_scaling_list_flag')) {
       r.cond('pps_infer_scaling_list_flag');
@@ -1068,8 +1068,8 @@
 
   /** colour_mapping_table() — Annex F.7.3.2.3.5. */
   function parseColourMappingTable(r) {
-    r.depth++;
     r.group('colour_mapping_table()');
+    r.depth++;
     var numRef = r.ue('num_cm_ref_layers_minus1');
     r.group('for( i = 0; i <= num_cm_ref_layers_minus1; i++ ) {');
     r.depth++;
@@ -1161,8 +1161,8 @@
    * (I.7.3.2.3.8) with the fixed u(v) widths from I.7.4.3.3.8.
    */
   function parsePps3dExt(r) {
-    r.depth++;
     r.group('pps_3d_extension()');
+    r.depth++;
     if (r.flag('dlts_present_flag')) {
       r.cond('dlts_present_flag');
       var numLayers = r.u('pps_depth_layers_minus1', 6) + 1;
@@ -1215,8 +1215,8 @@
 
   /** delta_dlt( i ) — Annex I.7.3.2.3.8 with I.7.4.3.3.8 u(v) widths. */
   function parseDeltaDlt(r, i, bdDepth) {
-    r.depth++;
     r.group('delta_dlt( ' + i + ' )');
+    r.depth++;
     var numVal = r.u('num_val_delta_dlt', bdDepth);
     if (numVal > 0) {
       r.cond('num_val_delta_dlt > 0');
@@ -2413,6 +2413,8 @@
     r.note(compatNote(compat));
     var constOffset = r.base + Math.floor(r.bitPos() / 8);
     var cword = r.raw('general_constraint_indicator_flags', 6);
+    // The 48-bit field is expanded into named flags below it: show them as a block.
+    r.rows[r.rows.length - 1].group = true;
     var levelIdc = r.u('general_level_idc', 8);
     r.note('Level ' + levelName(levelIdc) + ', ' + tierName(tier));
     // Decode the 48 bits into the named flags the spec defines.

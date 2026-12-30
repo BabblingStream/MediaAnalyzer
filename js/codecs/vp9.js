@@ -341,8 +341,8 @@
                             base: base == null ? off : base });
     var info = {};
     try {
-      r.depth++;
       r.group('uncompressed_header( )');
+      r.depth++;
 
       var marker = r.f('frame_marker', 2);
       info.markerOk = marker === 2;

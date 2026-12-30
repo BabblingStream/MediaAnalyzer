@@ -489,7 +489,7 @@
         r.note(syncExt === 0x2b7 ? '0x2B7 — backward compatible SBR/PS extension'
                                  : 'unknown extension, ignored');
         if (syncExt === 0x2b7) {
-          r.group('// backward compatible SBR / PS extension');
+          r.group('sync_extension()', 'backward compatible SBR / PS signalling');
           r.depth++;
           var extAot = getAudioObjectType(r);
           info.extensionAudioObjectType = extAot;

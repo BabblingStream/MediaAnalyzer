@@ -696,8 +696,8 @@
 
       /* ---- extended header ---- */
       if (extHeader && p + 6 <= viewEnd) {
-        r.depth++;
         r.group('extended header');
+        r.depth++;
         var extSize = major >= 4
           ? syncsafe(view[p], view[p + 1], view[p + 2], view[p + 3])
           : readU32(view, p);
@@ -732,8 +732,8 @@
       }
 
       /* ---- frame list ---- */
-      r.depth++;
       r.group('frames');
+      r.depth++;
       var idLen = major === 2 ? 3 : 4;
       var hdrLen = major === 2 ? 6 : 10;
       var guard = 0;

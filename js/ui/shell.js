@@ -65,13 +65,16 @@
    */
   function syntaxBlock(section) {
     var wrap = el('div', 'syntax-block');
-    wrap.appendChild(el('h4', null, section.title || ''));
-    if (section.sub) wrap.appendChild(el('div', 'syntax-sub', section.sub));
+    wrap.appendChild(el('h4', null, MA.compactSyntax(section.title || '')));
+    if (section.sub) wrap.appendChild(el('div', 'syntax-sub', MA.compactSyntax(section.sub)));
 
     if (!section.rows || !section.rows.length) {
       wrap.appendChild(el('div', 'empty', t('fr.noSyntax')));
       return wrap;
     }
+
+    // Compact the spec text and derive the brace hierarchy from row depths.
+    var rows = MA.formatSyntaxRows(section.rows);
 
     // Columns follow the standard's own layout: the syntax element name, its
     // notation (u(n)/ue(v)/…), the bit count, the decoded value, and what it
@@ -86,8 +89,8 @@
 
     var tbody = el('tbody');
     var rowLimit = 4000;
-    for (var i = 0; i < section.rows.length && i < rowLimit; i++) {
-      var row = section.rows[i];
+    for (var i = 0; i < rows.length && i < rowLimit; i++) {
+      var row = rows[i];
       var tr = el('tr', row.group ? 'group' : null);
 
       var tdName = el('td', 's-name', row.name);
@@ -122,9 +125,9 @@
       tr.appendChild(tdVal); tr.appendChild(tdNote);
       tbody.appendChild(tr);
     }
-    if (section.rows.length > rowLimit) {
+    if (rows.length > rowLimit) {
       var trMore = el('tr', 'group');
-      var td = el('td', null, '… ' + (section.rows.length - rowLimit) + ' more rows');
+      var td = el('td', null, '… ' + (rows.length - rowLimit) + ' more rows');
       td.colSpan = 5;
       trMore.appendChild(td);
       tbody.appendChild(trMore);

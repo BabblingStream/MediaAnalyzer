@@ -874,7 +874,8 @@
             row('Y — number of lines', 'u(16)', 16, height, payloadStart + 1, '', 0),
             row('X — samples per line', 'u(16)', 16, width, payloadStart + 3, '', 0),
             row('Nf — number of components', 'u(8)', 8, ncomp, payloadStart + 5, '', 0),
-            row('// component specification', '', '', '', payloadStart + 6, '', 0)
+            { name: 'for(i = 0; i < Nf; i++){', syntax: '', bits: '', value: '', note: '',
+              offset: payloadStart + 6, depth: 0, group: true }
           ];
           for (var ri = 0; ri < components.length; ri++) {
             var cc = components[ri];

@@ -847,8 +847,8 @@
     var info = {};
     var ok = false;
     try {
-      r.depth++;
       r.group('sequence_header_obu( )');
+      r.depth++;
       info.seqHeaderId = uvlc(r, 'seq_header_id');
       info.seqProfileIdc = r.f('seq_profile_idc', 5);
       r.note('profile ' + info.seqProfileIdc);
@@ -1320,8 +1320,8 @@
     var r = new LSB(data, { offset: start, length: len, base: base == null ? start : base });
     var info = {};
     try {
-      r.depth++;
       r.group('frame_header_info( )');
+      r.depth++;
       var keyFrame = obuType === 4 || obuType === 5;
       var isBridge = obuType === 19;
       var isTip = isTipObu(obuType);
@@ -1727,8 +1727,8 @@
   }
 
   function metadataShortRows(r, payloadSize) {
-    r.depth++;
     r.group('metadata_short_obu( obuPayloadSize = ' + payloadSize + ' )');
+    r.depth++;
     r.depth++;
     r.f('metadata_is_suffix', 1);
     var layerIdc = r.f('muh_layer_idc', 3);
