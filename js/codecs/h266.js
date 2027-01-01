@@ -82,23 +82,10 @@
     13: 'Chroma-derived constant', 14: 'ICtCp'
   };
 
-  var SEI_TYPES = {
-    0: 'buffering_period', 1: 'pic_timing', 2: 'pan_scan_rect', 3: 'filler_payload',
-    4: 'user_data_registered_itu_t_t35', 5: 'user_data_unregistered', 6: 'recovery_point',
-    17: 'picture_information', 19: 'film_grain_characteristics',
-    45: 'frame_packing_arrangement', 47: 'display_orientation',
-    129: 'active_parameter_sets', 130: 'decoding_unit_info',
-    132: 'decoded_picture_hash', 133: 'scalable_nesting',
-    137: 'mastering_display_colour_volume', 138: 'dependent_parameter_sets',
-    144: 'content_light_level_info', 145: 'dependent_parameter_sets',
-    147: 'alternative_transfer_characteristics', 148: 'ambient_viewing_environment',
-    149: 'content_colour_volume', 150: 'equirectangular_projection',
-    151: 'cubemap_projection', 152: 'sphere_rotation', 153: 'regionwise_packing',
-    154: 'omni_viewport', 155: 'generalized_cubemap_projection',
-    156: 'subpicture_level_info', 157: 'alpha_channel_info',
-    158: 'display_orientation', 160: 'layers_not_present',
-    161: 'inter_layer_constraint', 162: 'alpha_channel_info'
-  };
+  /** SEI payloadType names — H.266 V4 Annex D (D.2.1) + H.274 VSEI.
+   *  Names come from the shared global namespace; payload syntax dispatch
+   *  (including the prefix/suffix split) lives in the shared SEI engine. */
+  var SEI_TYPES = MA.hdrSEI.namesFor('h266');
 
   /* ====================================================================== */
 
@@ -2734,82 +2721,11 @@
 
   /* ------------------------------------------------------------------ SEI */
 
-  function parseSEI(rbsp, base) {
-    var tables = [];
-    var info = {};
-    var p = 0, guard = 0;
-    try {
-      while (p < rbsp.length - 1 && guard++ < 64) {
-        var typeStart = p;
-        var payloadType = 0;
-        while (p < rbsp.length && rbsp[p] === 0xff) { payloadType += 255; p++; }
-        if (p >= rbsp.length) break;
-        payloadType += rbsp[p++];
-        var sizeStart = p;
-        var payloadSize = 0;
-        while (p < rbsp.length && rbsp[p] === 0xff) { payloadSize += 255; p++; }
-        if (p >= rbsp.length) break;
-        payloadSize += rbsp[p++];
-        var payloadStart = p;
-
-        var rows = [
-          { name: 'payload_type', syntax: 'u(8)*', bits: 8, value: payloadType,
-            note: SEI_TYPES[payloadType] || 'reserved', offset: (base || 0) + typeStart, depth: 0 },
-          { name: 'payload_size', syntax: 'u(8)*', bits: 8, value: payloadSize,
-            note: '', offset: (base || 0) + sizeStart, depth: 0 }
-        ];
-        var extra = decodeSEI(rbsp, payloadStart, payloadSize, payloadType, base);
-        rows = rows.concat(extra.rows);
-        if (extra.info && extra.info.hdr) info.hdr = MA.hdrSEI.merge(info.hdr, extra.info.hdr);
-
-        tables.push(syn('sei_message()',
-          (SEI_TYPES[payloadType] || 'payload type ' + payloadType) + ', ' + payloadSize +
-          ' bytes (message ' + tables.length + ')', rows));
-        p = payloadStart + payloadSize;
-      }
-    } catch (e) { /* keep the messages already decoded */ }
-    return { tables: tables, info: info };
-  }
-
-  function decodeSEI(data, start, size, type, base) {
-    var rows = [], info = {};
-    try {
-      if (type === 5) {
-        var uuid = new MA.ByteReader(data).guid(start);
-        rows.push({ name: 'uuid_iso_iec_11578', syntax: 'u(128)', bits: 128, value: uuid,
-                    note: 'unregistered user data', offset: (base || 0) + start, depth: 0 });
-        var text = '';
-        for (var i = 16; i < size; i++) {
-          var c = data[start + i];
-          text += (c >= 32 && c < 127) ? String.fromCharCode(c) : '.';
-        }
-        if (text) rows.push({ name: 'user_data_payload_byte[]', syntax: '', bits: (size - 16) * 8,
-                              value: text.slice(0, 200), note: '', offset: (base || 0) + start + 16, depth: 0 });
-      } else if (type === 1) {
-        var r = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
-        r.u('pic_struct', 4);
-        r.u('source_scan_type', 2);
-        r.flag('duplicate_flag');
-        rows = r.rows;
-      } else if (type === 137 || type === 144 || type === 147 ||
-                 type === 148 || type === 149 || type === 4) {
-        // HDR payloads (ST 2086 MDCV, CLLI, alt transfer, ambient, CCV and
-        // T.35 ST 2094-10/40, SL-HDR, HDR Vivid) — shared with AVC/HEVC.
-        var hh = MA.hdrSEI.decodePayload(type, data, start, size, base || 0);
-        rows = hh.rows;
-        if (hh.hdr && Object.keys(hh.hdr).length) info.hdr = hh.hdr;
-      } else if (type === 132) {
-        var r4 = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
-        r4.u('hash_type', 8);
-        r4.note(['md5 (16 bytes)', 'crc (2 bytes)', 'checksum (4 bytes)'][r4.rows[0].value] || 'reserved');
-        rows = r4.rows;
-      } else if (type === 129) {
-        var r5 = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
-        r5.flag('aps_params_type_present_flag');
-        rows = r5.rows;
-      }
-    } catch (e) { /* payload shorter than its declared structure */ }
-    return { rows: rows, info: info };
+  /** sei_rbsp() — delegated to the shared three-codec SEI engine, which
+   *  applies the H.266 V4 §D.2.1 dispatch table (prefix/suffix), the VVC-only
+   *  D.3–D.10 syntax structures and the H.274 VSEI messages. */
+  function parseSEI(rbsp, base, opts) {
+    return MA.hdrSEI.parseSEI(rbsp, base || 0, 'h266', opts || {});
   }
 
   /* ------------------------------------------------------- configuration */
@@ -3014,7 +2930,10 @@
       Object.assign(info, body.info);
       tables.push(syn('adaptation_parameter_set_rbsp()', 'NAL unit type ' + type, headerRows.concat(body.rows)));
     } else if (type === 23 || type === 24) {
-      var sei = parseSEI(rbsp, base);
+      var sei = parseSEI(rbsp, base, { suffix: type === 24, sps: ctx.sps,
+        chromaFormatIdc: ctx.sps && ctx.sps.chromaFormatIdc,
+        temporalId: info.temporalId, nalOffset: off,
+        raw: { data: data, start: off + 2, end: end } });
       info.kind = 'sei';
       if (sei.info && sei.info.hdr) info.hdr = sei.info.hdr;
       tables.push(syn('sei_rbsp()', 'NAL unit type ' + type + ' — ' + nalTypeName(type), headerRows));

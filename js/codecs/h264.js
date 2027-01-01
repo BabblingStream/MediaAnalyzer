@@ -91,34 +91,10 @@
     10: 'BT.2020 constant', 11: 'SMPTE ST 2085', 12: 'Chromaticity-derived non-constant',
     13: 'Chromaticity-derived constant', 14: 'ICtCp'
   };
-  var SEI_TYPE = {
-    0: 'buffering_period', 1: 'pic_timing', 2: 'pan_scan_rect',
-    3: 'filler_payload', 4: 'user_data_registered_itu_t_t35', 5: 'user_data_unregistered',
-    6: 'recovery_point', 7: 'dec_ref_pic_marking_repetition',
-    8: 'spare_pic', 9: 'scene_info', 10: 'sub_seq_info',
-    11: 'sub_seq_layer_characteristics', 12: 'sub_seq_characteristics',
-    13: 'full_frame_freeze', 14: 'full_frame_freeze_release', 15: 'full_frame_snapshot',
-    16: 'progressive_refinement_segment_start', 17: 'progressive_refinement_segment_end',
-    18: 'motion_constrained_slice_group_set', 19: 'film_grain_characteristics',
-    20: 'deblocking_filter_display_preference', 21: 'stereo_video_info',
-    22: 'post_filter_hint', 23: 'tone_mapping_info', 24: 'scalability_info',
-    25: 'sub_pic_scalable_layer', 26: 'non_required_layer_rep', 27: 'priority_layer_info',
-    28: 'layers_not_present', 29: 'layer_dependency_change', 30: 'scalable_nesting',
-    31: 'base_layer_temporal_hrd', 32: 'quality_layer_integrity_check',
-    33: 'redundant_pic_cnt', 34: 'tl0_dep_rep_index', 35: 'tl1_dep_rep_index',
-    36: 'tl_switching_point', 37: 'parallel_decoding_info', 38: 'mvc_scalable_nesting',
-    39: 'view_scalability_info', 40: 'multiview_scene_info', 41: 'multiview_acquisition_info',
-    42: 'multiview_view_position', 43: 'alternative_depth_info', 44: 'sei_manifest',
-    45: 'sei_prefix_indication', 46: 'layer_representation_info',
-    47: 'depth_representation_info', 48: 'depth_sampling_info', 137: 'mastering_display_colour_volume',
-    144: 'content_light_level_info', 145: 'dependent_rps', 147: 'alternative_transfer_characteristics',
-    148: 'ambient_viewing_environment', 149: 'content_colour_volume', 150: 'equirectangular_projection',
-    151: 'cubemap_projection', 154: 'sphere_rotation', 155: 'regionwise_packing',
-    156: 'omni_viewport', 160: 'layers_not_present', 161: 'inter_layer_constraint',
-    162: 'alpha_channel_info', 163: 'display_orientation', 164: 'colour_remapping_info',
-    165: 'green_metadata', 168: 'frame_packing_arrangement', 176: 'decoded_picture_hash',
-    177: 'scalable_nesting', 178: 'user_data_unregistered'
-  };
+  /** SEI payloadType names — H.264 V16 Annex D (D.1.1). The full three-codec
+   *  name space and the payload syntax live in the shared SEI engine. */
+  var SEI_TYPE = MA.hdrSEI.namesFor('h264');
+  function seiName(t) { return MA.hdrSEI.payloadName('h264', t); }
 
   MA.h264Tables = { NAL_TYPES: NAL_TYPES, PROFILES: PROFILES, LEVELS: LEVELS };
 
@@ -215,7 +191,11 @@
       r.flag('low_delay_hrd_flag');
       r.endBlock();
     }
-    r.flag('pic_struct_present_flag');
+    // buffering_period()/pic_timing() need these HRD widths and flags.
+    info.nalHrdBpPresentFlag = !!nalHrd;
+    info.vclHrdBpPresentFlag = !!vclHrd;
+    info.cpbDpbDelaysPresentFlag = !!(nalHrd || vclHrd);
+    info.picStructPresentFlag = !!r.flag('pic_struct_present_flag');
     // 7.3.2.1.1 — the bitstream restriction elements are an inline if body;
     // there is no bitstream_restriction() syntax function in the spec.
     if (r.flag('bitstream_restriction_flag')) {
@@ -248,10 +228,11 @@
       r.flag('cbr_flag[' + i + ']');
     }
     r.endBlock();
-    r.u('initial_cpb_removal_delay_length_minus1', 5);
-    r.u('cpb_removal_delay_length_minus1', 5);
-    r.u('dpb_output_delay_length_minus1', 5);
-    r.u('time_offset_length', 5);
+    info.initialCpbRemovalDelayLength = r.u('initial_cpb_removal_delay_length_minus1', 5) + 1;
+    info.cpbRemovalDelayLength = r.u('cpb_removal_delay_length_minus1', 5) + 1;
+    info.dpbOutputDelayLength = r.u('dpb_output_delay_length_minus1', 5) + 1;
+    info.timeOffsetLength = r.u('time_offset_length', 5);
+    info.cpbCnt = cpbCnt;
     r.endBlock();
   }
 
@@ -878,130 +859,10 @@
    * sei_rbsp()
    * ====================================================================*/
 
-  function parseSEI(rbsp, base) {
-    var tables = [];
-    var info = {};
-    try {
-      // SEI is a sequence of {payloadType, payloadSize, payload} triples.
-      // Walk the raw bytes: types and sizes are 0xFF-continued varints.
-      var p = 0, guard = 0;
-      var r = new SR(rbsp, { base: base || 0, epb: false });
-      while (p < rbsp.length - 1 && guard++ < 64) {
-        var typeStart = p;
-        var payloadType = 0;
-        while (p < rbsp.length && rbsp[p] === 0xff) { payloadType += 255; p++; }
-        if (p >= rbsp.length) break;
-        payloadType += rbsp[p++];
-        var sizeStart = p;
-        var payloadSize = 0;
-        while (p < rbsp.length && rbsp[p] === 0xff) { payloadSize += 255; p++; }
-        if (p >= rbsp.length) break;
-        payloadSize += rbsp[p++];
-        var payloadStart = p;
-
-        // Emit a row per SEI message with the type / size as syntax elements.
-        var sub = new SR(rbsp.subarray(typeStart, Math.min(rbsp.length, payloadStart + payloadSize)),
-                         { base: (base || 0) + typeStart });
-        sub.u('payload_type', 8);
-        if (payloadType >= 255) sub.note(SEI_TYPE[payloadType] || 'reserved');
-        sub.u('payload_size', 8);
-        var rows = sub.rows;
-        rows[0].value = payloadType;
-        rows[0].syntax = payloadSize >= 255 || payloadType >= 255 ? 'u(8)*' : 'u(8)';
-        rows[0].note = SEI_TYPE[payloadType] || 'reserved';
-        rows[1].value = payloadSize;
-
-        // Decode the payloads that carry structured, useful data.
-        var payloadInfo = decodeSEIPayload(rbsp, payloadStart, payloadSize, payloadType, base);
-        if (payloadInfo.rows.length) rows = rows.concat(payloadInfo.rows);
-        var pInfo = payloadInfo.info || {};
-        var pInfoHdr = pInfo.hdr;
-        delete pInfo.hdr;
-        Object.assign(info, pInfo);
-        if (pInfoHdr) info.hdr = MA.hdrSEI.merge(info.hdr, pInfoHdr);
-
-        tables.push(synSection('sei_message(' + (tables.length) + ')',
-          'payloadType = ' + payloadType + ' (' + (SEI_TYPE[payloadType] || 'reserved') + '), ' +
-          payloadSize + ' bytes', rows));
-        p = payloadStart + payloadSize;
-      }
-    } catch (e) { /* keep whatever was decoded */ }
-    return { tables: tables, info: info };
-  }
-
-  /**
-   * user_data_unregistered text (x264, libavcodec, …) → { library, settings }.
-   * x264 writes
-   *   "x264 - core 165 r3223 0480cb0 - H.264/MPEG-4 AVC codec - Copyleft … - http://… - options: k=v …"
-   * so the library is the leading " - " segments (vendor + version) and the
-   * settings are the option dump.
-   */
-  function parseEncoderText(text) {
-    var optAt = text.indexOf('options:');
-    var head = optAt >= 0 ? text.slice(0, optAt) : text;
-    var settings = optAt >= 0 ? text.slice(optAt + 8).trim().replace(/\s+/g, ' / ') : '';
-    var parts = head.split(' - '), lib = [];
-    for (var i = 0; i < parts.length && lib.length < 2; i++) {
-      var seg = parts[i].trim();
-      if (!seg) continue;
-      if (/codec|copyright|copyleft|https?:|www\./i.test(seg)) continue;
-      lib.push(seg.replace(/\s*\(build [^)]*\)/i, ''));
-    }
-    if (!lib.length) return null;
-    return { library: lib.join(' - '), settings: settings };
-  }
-
-  /** Structured decode for the SEI payload types that carry real information. */
-  function decodeSEIPayload(data, start, size, type, base) {
-    var rows = [], info = {};
-    try {
-      if (type === 5) {                                   // user_data_unregistered
-        var uuid = new MA.ByteReader(data).guid(start);
-        rows.push({ name: 'uuid_iso_iec_11578', syntax: 'u(128)', bits: 128, value: uuid,
-                    note: 'unregistered user data', offset: (base || 0) + start, depth: 0 });
-        var text = '';
-        for (var i = 16; i < size; i++) {
-          var c = data[start + i];
-          text += (c >= 32 && c < 127) ? String.fromCharCode(c) : (c === 0 ? '' : '.');
-        }
-        rows.push({ name: 'user_data_payload_byte[]', syntax: '', bits: (size - 16) * 8,
-                    value: text.slice(0, 200), note: '', offset: (base || 0) + start + 16, depth: 0 });
-        info.userData = text;
-        var enc = parseEncoderText(text);
-        if (enc) info.encoder = enc;
-      } else if (type === 6) {                            // recovery_point
-        var r = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
-        var frameCnt = r.ue('recovery_frame_cnt');
-        r.flag('exact_match_flag');
-        r.flag('broken_link_flag');
-        r.u('changing_slice_group_idc', 2);
-        rows = r.rows; info.recoveryFrameCnt = frameCnt;
-      } else if (type === 1) {                            // pic_timing
-        var r2 = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
-        r2.u('pic_struct', 4);
-        r2.u('source_scan_type', 2);
-        r2.flag('duplicate_flag');
-        rows = r2.rows;
-        info.hasPicTiming = true;
-      } else if (type === 137 || type === 144 || type === 147 ||
-                 type === 148 || type === 149 || type === 4) {
-        // HDR-related payloads (ST 2086 MDCV, CLLI, alt transfer, ambient,
-        // CCV, and the T.35 carrier for ST 2094-10/40, SL-HDR, HDR Vivid).
-        var h = MA.hdrSEI.decodePayload(type, data, start, size, base || 0);
-        rows = h.rows;
-        if (h.hdr && Object.keys(h.hdr).length) info.hdr = h.hdr;
-        if (h.hdr && h.hdr.mastering) {
-          info.masteringLuminance = { max: h.hdr.mastering.maxLum, min: h.hdr.mastering.minLum };
-        }
-      } else if (type === 47) {                           // depth_representation_info
-        var r5 = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
-        r5.flag('all_views_equal_flag');
-        r5.ue('depth_max_value_minus1');
-        r5.flag('depth_sampling_info_present_flag');
-        rows = r5.rows;
-      }
-    } catch (e) { /* payload shorter than the structure it declares */ }
-    return { rows: rows, info: info };
+  /** sei_rbsp() — delegated to the shared three-codec SEI engine, which
+   *  applies the H.264 Annex D payload syntax (and its VUI/HRD context). */
+  function parseSEI(rbsp, base, opts) {
+    return MA.hdrSEI.parseSEI(rbsp, base || 0, 'h264', opts || {});
   }
 
   /* ======================================================================
@@ -1060,7 +921,8 @@
         nalTypeName(type) + (sl.info.sliceType ? ', ' + sl.info.sliceType + ' slice' : '') +
         ', ' + (end - off) + ' bytes', rows.concat(sl.rows)));
     } else if (type === 6) {
-      var sei = parseSEI(rbsp, base);
+      var sei = parseSEI(rbsp, base, { sps: ctx.sps, nalOffset: off,
+        raw: { data: data, start: off + 1, end: end } });
       info.kind = 'sei';
       Object.assign(info, sei.info);
       tables.push(synSection('sei_rbsp()', 'NAL unit type 6 — Supplemental Enhancement Information',
@@ -1370,7 +1232,9 @@
         });
       } else if (type === 6) {
         seiCount++;
-        var sei = parseSEI(unescapeRbsp(data, u.start + 1, u.end), u.start + 1);
+        var sei = parseSEI(unescapeRbsp(data, u.start + 1, u.end), u.start + 1,
+          { sps: ctx.sps, nalOffset: u.start,
+            raw: { data: data, start: u.start + 1, end: u.end } });
         if (sei.info && sei.info.hdr) info.hdr = MA.hdrSEI.merge(info.hdr, sei.info.hdr);
         if (sei.info && sei.info.encoder && !info.encoder) info.encoder = sei.info.encoder;
         frames.push({

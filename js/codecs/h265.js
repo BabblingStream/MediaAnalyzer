@@ -141,31 +141,11 @@
     12: 'Chromaticity-derived non-constant', 13: 'Chromaticity-derived constant',
     14: 'ICtCp'
   };
-  /** SEI payload types — H.265 Table D.1. The numbering is shared with H.264
-   *  (and H.266), so one type always means the same message. */
-  var SEI_TYPE = {
-    0: 'buffering_period', 1: 'pic_timing', 2: 'pan_scan_rect',
-    3: 'filler_payload', 4: 'user_data_registered_itu_t_t35',
-    5: 'user_data_unregistered', 6: 'recovery_point',
-    9: 'scene_info', 15: 'full_frame_snapshot',
-    16: 'progressive_refinement_segment_start', 17: 'progressive_refinement_segment_end',
-    19: 'film_grain_characteristics', 22: 'post_filter_hint', 23: 'tone_mapping_info',
-    45: 'frame_packing_arrangement', 47: 'display_orientation',
-    128: 'sop_description (structure_of_pictures_info)',
-    129: 'active_parameter_sets', 130: 'decoding_unit_info',
-    131: 'temporal_sub_layer_zero_idx', 132: 'decoded_picture_hash',
-    133: 'scalable_nesting', 134: 'region_refresh_info', 135: 'no_display',
-    136: 'time_code', 137: 'mastering_display_colour_volume',
-    144: 'content_light_level_info', 145: 'dependent_rps',
-    147: 'alternative_transfer_characteristics', 148: 'ambient_viewing_environment',
-    149: 'content_colour_volume', 150: 'equirectangular_projection',
-    151: 'cubemap_projection', 154: 'sphere_rotation', 155: 'regionwise_packing',
-    156: 'omni_viewport', 157: 'regional_nesting', 165: 'alpha_channel_info',
-    200: 'sei_manifest', 201: 'sei_prefix_indication', 202: 'annotated_regions',
-    203: 'subpicture_level_information', 204: 'sample_aspect_ratio_information',
-    205: 'shutter_interval_info'
-  };
-  function seiName(t) { return SEI_TYPE[t] || 'reserved / unknown'; }
+  /** SEI payloadType names — H.265 V11 Annex D (D.2.1). The numbering is a
+   *  global namespace shared with H.264/H.266, but several payload syntaxes
+   *  are codec-dependent; the shared SEI engine dispatches those. */
+  var SEI_TYPE = MA.hdrSEI.namesFor('h265');
+  function seiName(t) { return MA.hdrSEI.payloadName('h265', t); }
 
   var PIC_STRUCT = ['frame', 'top field', 'bottom field', 'top+bottom field',
                     'top, bottom, top field', 'top, bottom, top rep.',
@@ -431,6 +411,7 @@
             ', maxNumSubLayersMinus1 = ' + maxSub + ' )');
     r.depth++;
     var nalHrd = 0, vclHrd = 0, subPic = 0;
+    var duCpbIncrementLength = 0, dpbOutputDuLength = 0, subPicCpbInPicTiming = 0;
     if (commonPresent) {
       r.cond('commonInfPresentFlag');
       nalHrd = r.flag('nal_hrd_parameters_present_flag');
@@ -441,9 +422,9 @@
         if (subPic) {
           r.cond('sub_pic_hrd_params_present_flag');
           r.u('tick_divisor_minus2', 8);
-          r.u('du_cpb_removal_delay_increment_length_minus1', 5);
-          r.flag('sub_pic_cpb_params_in_pic_timing_sei_flag');
-          r.u('dpb_output_delay_du_length_minus1', 5);
+          duCpbIncrementLength = r.u('du_cpb_removal_delay_increment_length_minus1', 5) + 1;
+          subPicCpbInPicTiming = r.flag('sub_pic_cpb_params_in_pic_timing_sei_flag');
+          dpbOutputDuLength = r.u('dpb_output_delay_du_length_minus1', 5) + 1;
           r.endBlock();
         }
         r.u('bit_rate_scale', 4);
@@ -453,12 +434,25 @@
           r.u('cpb_size_du_scale', 4);
           r.endBlock();
         }
-        r.u('initial_cpb_removal_delay_length_minus1', 5);
-        r.u('au_cpb_removal_delay_length_minus1', 5);
-        r.u('dpb_output_delay_length_minus1', 5);
+        if (info) {
+          info.initialCpbRemovalDelayLength = r.u('initial_cpb_removal_delay_length_minus1', 5) + 1;
+          info.auCpbRemovalDelayLength = r.u('au_cpb_removal_delay_length_minus1', 5) + 1;
+          info.dpbOutputDelayLength = r.u('dpb_output_delay_length_minus1', 5) + 1;
+          info.duCpbRemovalDelayIncrementLength = duCpbIncrementLength;
+          info.dpbOutputDelayDuLength = dpbOutputDuLength;
+          info.subPicCpbParamsInPicTimingSeiFlag = !!subPicCpbInPicTiming;
+        } else {
+          r.u('initial_cpb_removal_delay_length_minus1', 5);
+          r.u('au_cpb_removal_delay_length_minus1', 5);
+          r.u('dpb_output_delay_length_minus1', 5);
+        }
         r.endBlock();
       }
-      if (info) { info.nalHrd = !!nalHrd; info.vclHrd = !!vclHrd; }
+      if (info) {
+        info.nalHrd = !!nalHrd; info.vclHrd = !!vclHrd;
+        info.subPicHrd = !!subPic;
+        info.cpbDpbDelaysPresentFlag = !!(nalHrd || vclHrd);
+      }
       r.endBlock();
     } else if (inherit && (inherit.nalHrd || inherit.vclHrd)) {
       /* E.3.2 — with commonInfPresentFlag == 0 the nal/vcl (and sub-picture)
@@ -500,6 +494,7 @@
       if (!lowDelay) {
         r.cond('!low_delay_hrd_flag[ ' + i + ' ]');
         cpbCnt = r.ue('cpb_cnt_minus1[' + i + ']') + 1;
+        if (info) info.cpbCnt = cpbCnt;
         r.note(cpbCnt + ' CPB' + (cpbCnt === 1 ? '' : 's'));
         r.endBlock();
       }
@@ -629,6 +624,7 @@
     if (info) info.fieldSeq = !!fieldSeq;
     var ffi = r.flag('frame_field_info_present_flag');
     r.note(ffi ? 'pic_struct/source_scan_type are present in pic_timing' : '');
+    if (info) info.frameFieldInfoPresentFlag = !!ffi;
     if (r.flag('default_display_window_flag')) {
       r.cond('default_display_window_flag');
       var dl = r.ue('def_disp_win_left_offset');
@@ -2040,220 +2036,11 @@
    * sei_rbsp() — H.265 Annex D
    * ====================================================================*/
 
-  function parseSEI(rbsp, base) {
-    var tables = [];
-    var info = {};
-    try {
-      // SEI is a run of {payloadType, payloadSize, payload} triples; both
-      // lengths are 0xFF-continued varints.
-      var p = 0, guard = 0;
-      while (p < rbsp.length - 1 && guard++ < 64) {
-        var typeStart = p;
-        var payloadType = 0;
-        while (p < rbsp.length && rbsp[p] === 0xff) { payloadType += 255; p++; }
-        if (p >= rbsp.length) break;
-        payloadType += rbsp[p++];
-        var payloadSize = 0;
-        while (p < rbsp.length && rbsp[p] === 0xff) { payloadSize += 255; p++; }
-        if (p >= rbsp.length) break;
-        payloadSize += rbsp[p++];
-        var payloadStart = p;
-        if (payloadStart + payloadSize > rbsp.length) {
-          payloadSize = rbsp.length - payloadStart;
-        }
-
-        var sub = new SR(rbsp.subarray(typeStart, Math.min(rbsp.length, payloadStart + payloadSize)),
-                         { base: (base || 0) + typeStart, epb: false });
-        sub.u('payload_type', 8);
-        sub.u('payload_size', 8);
-        var rows = sub.rows;
-        rows[0].value = payloadType;
-        rows[0].syntax = payloadType >= 255 ? 'u(8)*' : 'u(8)';
-        rows[0].note = seiName(payloadType);
-        rows[1].value = payloadSize;
-        rows[1].syntax = payloadSize >= 255 ? 'u(8)*' : 'u(8)';
-
-        var extra = decodeSEIPayload(rbsp, payloadStart, payloadSize, payloadType, base);
-        if (extra.rows.length) rows = rows.concat(extra.rows);
-        var xInfo = extra.info || {};
-        var xHdr = xInfo.hdr;
-        delete xInfo.hdr;
-        Object.assign(info, xInfo);
-        if (xHdr) info.hdr = MA.hdrSEI.merge(info.hdr, xHdr);
-
-        tables.push(synSection('sei_message(' + (tables.length) + ')',
-          'payloadType = ' + payloadType + ' (' + seiName(payloadType) + '), ' +
-          payloadSize + ' bytes', rows));
-        p = payloadStart + payloadSize;
-      }
-    } catch (e) { /* keep whatever was decoded */ }
-    return { tables: tables, info: info };
-  }
-
-  /**
-   * user_data_unregistered text (x265, libavcodec, …) →
-   * { library, settings }. x265 writes
-   *   "x265 (build N) - <version>:<platform> - H.265/HEVC codec - Copyright … - options: k=v k=v …"
-   * so the library is the leading " - " segments minus the build tag, the
-   * boilerplate and the option dump, and the settings are the options joined
-   * the way MediaInfo prints them.
-   */
-  function parseEncoderText(text) {
-    var optAt = text.indexOf('options:');
-    var head = optAt >= 0 ? text.slice(0, optAt) : text;
-    var settings = optAt >= 0 ? text.slice(optAt + 8).trim().replace(/\s+/g, ' / ') : '';
-    var parts = head.split(' - '), lib = [];
-    for (var i = 0; i < parts.length; i++) {
-      var seg = parts[i].trim();
-      if (!seg) continue;
-      if (/codec|copyright|https?:|www\./i.test(seg)) continue;
-      lib.push(seg.replace(/\s*\(build [^)]*\)/i, ''));
-    }
-    if (!lib.length) return null;
-    return { library: lib.join(' - '), settings: settings };
-  }
-
-  /** Structured decode for the SEI payload types that carry real information. */
-  function decodeSEIPayload(data, start, size, type, base) {
-    var rows = [], info = {};
-    try {
-      var r;
-      if (type === 5) {                                   // user_data_unregistered
-        var uuid = new MA.ByteReader(data).guid(start);
-        rows.push(synRow('uuid_iso_iec_11578', 'u(128)', 128, uuid,
-                         'unregistered user data identifier', (base || 0) + start));
-        var text = '';
-        for (var i = 16; i < size; i++) {
-          var c = data[start + i];
-          text += (c >= 32 && c < 127) ? String.fromCharCode(c) : (c === 0 ? '' : '.');
-        }
-        rows.push(synRow('user_data_payload_byte[]', '', (size - 16) * 8, text.slice(0, 200), '',
-                         (base || 0) + start + 16));
-        info.userData = text;
-        var enc = parseEncoderText(text);
-        if (enc) info.encoder = enc;
-      } else if (type === 6) {                            // recovery_point
-        r = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
-        var cnt = r.ue('recovery_poc_cnt');
-        r.flag('exact_match_flag');
-        r.flag('broken_link_flag');
-        rows = r.rows;
-        info.recoveryPocCnt = cnt;
-      } else if (type === 1) {                            // pic_timing
-        r = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
-        // The cpb/dpb delay fields only exist when HRD parameters are active;
-        // without them (the common case) H.265 codes pic_struct first.
-        if (size * 8 >= 7) {
-          var ps = r.u('pic_struct', 4);
-          r.note(PIC_STRUCT[ps] || 'reserved');
-          var sst = r.u('source_scan_type', 2);
-          r.note(SCAN_TYPE[sst] || 'reserved');
-          r.flag('duplicate_flag');
-          info.picStruct = ps;
-        } else {
-          rows = [synRow('pic_timing()', 'u(v)', size * 8, size + ' bytes',
-                         'shorter than pic_struct — HRD fields absent', (base || 0) + start)];
-        }
-        rows = r.rows.length ? r.rows : rows;
-        info.hasPicTiming = true;
-      } else if (type === 137 || type === 144 || type === 147 ||
-                 type === 148 || type === 149 || type === 4) {
-        // HDR payloads: ST 2086 MDCV, CLLI, alt transfer, ambient, CCV and
-        // the T.35 carrier (ST 2094-10/40, SL-HDR, HDR Vivid) — shared code.
-        var hh = MA.hdrSEI.decodePayload(type, data, start, size, base || 0);
-        rows = hh.rows;
-        if (hh.hdr && Object.keys(hh.hdr).length) info.hdr = hh.hdr;
-        if (hh.hdr && hh.hdr.mastering) {
-          info.masteringLuminance = { max: hh.hdr.mastering.maxLum, min: hh.hdr.mastering.minLum };
-        }
-      } else if (type === 45) {                           // frame_packing_arrangement
-        r = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
-        r.ue('frame_packing_arrangement_id');
-        if (!r.flag('frame_packing_arrangement_cancel_flag')) {
-          var fpt = r.u('frame_packing_arrangement_type', 3);
-          r.note(FP_TYPE[fpt] || 'reserved');
-          var q = r.flag('quincunx_sampling_flag');
-          r.note(q ? 'quincunx sampling' : '');
-          var cit = r.u('content_interpretation_type', 6);
-          r.note(cit === 0 ? 'unspecified' : cit === 1 ? 'stereo, left first' :
-                 cit === 2 ? 'stereo, right first' : 'reserved');
-          r.u('frame0_grid_position_x', 2);
-          r.u('frame0_grid_position_y', 2);
-          r.u('frame1_grid_position_x', 2);
-          r.u('frame1_grid_position_y', 2);
-          r.u('frame_packing_arrangement_reserved_byte', 8);
-          r.ue('frame_packing_arrangement_repetition_period');
-        }
-        r.flag('frame_packing_arrangement_extension_flag');
-        rows = r.rows;
-        info.framePacking = true;
-      } else if (type === 47) {                           // display_orientation
-        r = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
-        if (!r.flag('display_orientation_cancel_flag')) {
-          var hf = r.flag('hor_flip');
-          var vf = r.flag('ver_flip');
-          var rot = r.u('anticlockwise_rotation', 16);
-          var deg = rot * 360 / 65536;
-          r.note('rotate ' + deg.toFixed(2) + '° anticlockwise' +
-                 (hf ? ', horizontally flipped' : '') + (vf ? ', vertically flipped' : ''));
-          r.ue('display_orientation_repetition_period');
-        }
-        r.flag('display_orientation_extension_flag');
-        rows = r.rows;
-      } else if (type === 129) {                          // active_parameter_sets
-        r = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
-        var numSps = r.ue('num_sps_ids_minus1');
-        r.note((numSps + 1) + ' active SPS');
-        var ns = Math.min(numSps + 1, Math.floor(r.bitsLeft() / 8) + 1, 64);
-        for (var s = 0; s < ns; s++) r.ue('active_seq_parameter_set_id[' + s + ']');
-        rows = r.rows;
-        // The following layer_sps_idx[] loop needs vps_max_layer_id from the VPS.
-        rows.push(synRow('layer_sps_idx[]', 'ue(v)', 0, '—',
-                         'present only when the active VPS defines layers', (base || 0) + start));
-      } else if (type === 132) {                          // decoded_picture_hash
-        r = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
-        var ht = r.u('hash_type', 8);
-        r.note(HASH_TYPE[ht] || 'reserved');
-        var bytes = ht === 0 ? 16 : ht === 1 ? 2 : 4;
-        var comps = (size - 1) / bytes;
-        r.note(comps + ' component hash' + (comps === 1 ? '' : 'es') + ', ' + bytes + ' bytes each');
-        rows = r.rows;
-        for (var ci = 0; ci < Math.min(comps, 3); ci++) {
-          var hex = '';
-          for (var b = 0; b < bytes; b++) {
-            var v = data[start + 1 + ci * bytes + b];
-            hex += (v < 16 ? '0' : '') + v.toString(16);
-          }
-          rows.push(synRow('picture_hash[' + ci + ']', 'u(' + (bytes * 8) + ')', bytes * 8,
-                           hex.toUpperCase(), decodeHashName(ci, comps), (base || 0) + start + 1 + ci * bytes));
-        }
-      } else if (type === 133) {                          // scalable_nesting
-        r = new SR(data, { offset: start, length: size, base: base || 0, epb: false });
-        var sn = r.flag('scalable_nesting_extension_flag');
-        r.note(sn ? 'extension reserved' : '');
-        var sop = r.flag('sn_sub_pic_flag');
-        r.note(sop ? 'applies to a sub-picture' : 'applies to a picture');
-        var all = r.flag('sn_all_layers_flag');
-        var bits = 1;
-        if (!all) {
-          var maxL = r.ue('sn_max_layer_id');
-          bits = Math.max(1, ceilLog2h(Math.max(maxL, 2)));
-          r.note('max layer id ' + maxL);
-        }
-        r.note(all ? 'all layers' : 'per-layer flags');
-        rows = r.rows;
-        if (!all) {
-          rows.push(synRow('sn_layer_id[]', 'u(' + bits + ')', 0, '…',
-                           'one layer_id per nested SEI message', (base || 0) + start));
-        }
-      }
-    } catch (e) { /* payload shorter than the structure it declares */ }
-    return { rows: rows, info: info };
-  }
-
-  function decodeHashName(ci, comps) {
-    if (comps === 1) return 'whole picture';
-    return ['luma (Y)', 'chroma (Cb)', 'chroma (Cr)'][ci] || ('component ' + ci);
+  /** Delegated to the shared three-codec SEI engine; it applies the H.265
+   *  Annex D dispatch table (prefix/suffix), the VUI/HRD context and the
+   *  H.274 VSEI payload syntax. */
+  function parseSEI(rbsp, base, opts) {
+    return MA.hdrSEI.parseSEI(rbsp, base || 0, 'h265', opts || {});
   }
 
   /* ======================================================================
@@ -2321,7 +2108,9 @@
         nalTypeName(type) + (sl.info.sliceType ? ', ' + sl.info.sliceType + ' slice' : '') +
         ', ' + (end - off) + ' bytes', rows.concat(sl.rows)));
     } else if (type === 39 || type === 40) {
-      var sei = parseSEI(rbsp, base);
+      var sei = parseSEI(rbsp, base, { suffix: type === 40, sps: ctx.sps,
+        chromaFormatIdc: ctx.sps && ctx.sps.chromaFormatIdc, temporalId: tidPlus1 - 1,
+        nalOffset: off, raw: { data: data, start: off + 2, end: end } });
       info.kind = 'sei';
       Object.assign(info, sei.info);
       tables.push(synSection('sei_rbsp()',
@@ -2705,7 +2494,12 @@
         });
       } else if (type === 39 || type === 40) {
         seiCount++;
-        var sei = parseSEI(unescapeRbsp(data, u.start + 2, u.end), u.start + 2);
+        var b1 = data[u.start + 1];
+        var sei = parseSEI(unescapeRbsp(data, u.start + 2, u.end), u.start + 2,
+          { suffix: type === 40, sps: ctx.sps,
+            chromaFormatIdc: ctx.sps && ctx.sps.chromaFormatIdc,
+            temporalId: (b1 & 7) - 1, nalOffset: u.start,
+            raw: { data: data, start: u.start + 2, end: u.end } });
         if (sei.info && sei.info.hdr) info.hdr = MA.hdrSEI.merge(info.hdr, sei.info.hdr);
         if (sei.info && sei.info.encoder && !info.encoder) info.encoder = sei.info.encoder;
         frames.push({
