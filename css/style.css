@@ -112,6 +112,17 @@ body {
   white-space: nowrap;
 }
 
+.app-version {
+  color: var(--text-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: text;
+  padding-left: 10px;
+  margin-left: 2px;
+  border-left: 1px solid var(--border);
+}
+
 .lang-select, .input-select, .input-search, .input-addr, .input-url {
   background: var(--bg-sunken);
   color: var(--text);
