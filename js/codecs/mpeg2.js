@@ -315,10 +315,10 @@
         offset: base + Math.floor(r.bitPos() / 8), depth: r.depth,
         group: true, closing: true });
     } else if (id === 8) {                /* picture_coding_extension */
-      r.u('f_code[0][0] /* forward horizontal */', 4);
-      r.u('f_code[0][1] /* forward vertical */', 4);
-      r.u('f_code[1][0] /* backward horizontal */', 4);
-      r.u('f_code[1][1] /* backward vertical */', 4);
+      r.u('f_code[0][0]', 4, 'forward horizontal');
+      r.u('f_code[0][1]', 4, 'forward vertical');
+      r.u('f_code[1][0]', 4, 'backward horizontal');
+      r.u('f_code[1][1]', 4, 'backward vertical');
       var dcPrec = r.u('intra_dc_precision', 2);
       r.note((8 + dcPrec) + ' bits');
       var ps = r.u('picture_structure', 2);
